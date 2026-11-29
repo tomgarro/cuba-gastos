@@ -67,4 +67,6 @@ Menú **🐕 Cuba → Guardar clave de Gemini**: la clave se escribe en un cuadr
 | `aprenderResumen` | Guarda en `ReglasResumen` si un comercio es compartido o personal (y aprende su categoría si es compartido). |
 | `registrarResumen` | Anota en `Resumenes` que se subió un resumen (idempotente). |
 
+**Pagar los dólares con dólares (v0.26).** Si el resumen tiene consumos en USD, la app muestra cuánto comprar y pagar en dólares y cuánto pagar en pesos (el total menos la percepción `DB.RG 5617`), y lo deja en Inicio hasta «Ya lo pagué». Los montos quedan solo en ese celular; en `Resumenes` se guarda `paga_usd = si`. El disparador diario manda por ntfy a quien lo subió (o por mail) un recordatorio a ≤3 días del vencimiento y otro el mismo día, sin montos. Estado en la propiedad `CUBA_AVISOS_USD`. Si el resumen anterior se pagó en dólares y no aparece la devolución `CR.RG 5617`, avisa para reclamarla.
+
 El PDF se lee en el celular (no sale de ahí); a Gemini solo va descripción y monto de lo que Cuba no reconoce. Si el resumen no se sube después del cierre más 2 días, el disparador diario avisa por ntfy a quien lo sube (si no hay ntfy, por mail).

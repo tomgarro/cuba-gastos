@@ -104,3 +104,9 @@ Orden por dependencia. Marcar a medida que se completa.
 
 ## v0.24.1
 - Personal oculto con un interruptor (`FEATURES.personal` en `src/app.html`); código y backend intactos. Detalle y cómo reactivarlo en `docs/FEATURES.md`.
+
+## v0.26.0
+- **Pagá los dólares con dólares.** Al subir un resumen con consumos en USD, Cuba arma los pasos con los montos exactos: cuántos USD comprar y pagar, y cuánto pagar en pesos (total menos la percepción del 30 %). Queda en Inicio hasta «Ya lo pagué». Recordatorio por ntfy a ≤3 días del vencimiento y el mismo día (sin montos). Si el mes anterior se pagó en dólares y el banco no devolvió la percepción, lo avisa.
+- Arreglo: un consumo con «USD» pegado a la referencia (`in1UZHjTBUSD`) se leía como pesos y la cotización salía 2,5 veces más alta. Ahora se lee en dólares.
+- Arreglo: con varias bases de IVA/IIBB, el recargo se sumaba dos veces (46 % en vez de 23 %) y algunos consumos quedaban sin él. Ahora va por consumo.
+- Hay que republicar el `Code.gs` (suma la columna `paga_usd` a `Resumenes` sola).

@@ -58,6 +58,26 @@ t('pdfTexto: lee un PDF comprimido sin librerías y da lo mismo que el texto', a
   assert.deepStrictEqual([a.cierre, a.proximoCierre], [b.cierre, b.proximoCierre]);
   await assert.rejects(() => R.pdfTexto(Buffer.from('no soy un pdf')));
 });
+t('dólar tarjeta: «USD» pegado a la referencia y un IVA + IIBB por cada base', () => {
+  const r = R.parseResumen(fs.readFileSync(path.join(__dirname, 'fixtures', 'resumen_usd_pegado.txt'), 'utf8'));
+  const usd = r.lineas.filter(l => l.cur === 'USD');
+  assert.deepStrictEqual(usd.map(l => l.cents), [300, 500, 2000, 200], 'los 4 consumos en USD, también «in1XyZqTBUSD 20,00»');
+  assert.ok(usd.every(l => !/USD/.test(l.bruto)), 'el USD no queda en el nombre');
+  assert.strictEqual(r.dolar.tc, 1500, '45.000 ÷ USD 30 (antes daba 45.000 ÷ 10 = 4.500)');
+  assert.strictEqual(r.dolar.extra, 23, 'IVA 21 + IIBB 2, no 46 por estar repetidos');
+  assert.deepStrictEqual(usd.map(l => r.dolar.porId[l.id] || 0), [23, 23, 0, 23], 'base 12.000 = USD 3 + 5; base 3.000 = USD 2; el de USD 20 sin IVA');
+  assert.strictEqual(r.dolar.detalle, 'RG 5617 30% + IIBB 2% + IVA 21%');
+});
+t('pago en dólares: cuánto en USD, cuánto en pesos sin la percepción y si falta la devolución', () => {
+  const txt = fs.readFileSync(path.join(__dirname, 'fixtures', 'resumen_usd_pegado.txt'), 'utf8'), p = R.parseResumen(txt).pago;
+  assert.deepStrictEqual([p.usd, p.pesos, p.percepcion, p.pesosSin], [3000, 2725000, 1350000, 1375000]);
+  assert.strictEqual(p.pesosSin + p.percepcion, p.pesos, 'suma exacto');
+  assert.deepStrictEqual([p.pagoUsdAntes, p.devolucion], [true, 0], 'pagó USD con USD y no hay CR.RG: hay que reclamar');
+  const conDev = R.parseResumen(txt.replace('TOTAL A PAGAR', '26-11-26  CR.RG 5617 30% ( 15000,00 )  -4.500,00\nTOTAL A PAGAR')).pago;
+  assert.strictEqual(conDev.devolucion, 450000, 'devolución leída');
+  const sinUsd = R.parseResumen('Tarjeta Crédito VISA\n15-10-26  *  EDENOR SA  222222  12.000,00\nTOTAL A PAGAR  12.000,00\n').pago;
+  assert.strictEqual(sinUsd, null, 'sin dólares no hay nada que pagar en USD');
+});
 setTimeout(() => console.log(n + ' pruebas de resúmenes'), 500);
 
 t('dólar tarjeta: cotización leída de las percepciones del resumen y conversión a pesos con impuestos', () => {

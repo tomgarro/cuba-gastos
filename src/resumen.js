@@ -33,12 +33,12 @@
       var fecha = fechaCorta(h[1], h[2], h[3]), rest = h[4];
       if (CARGOS.test(rest)) { out.cargos++; return; }
       var amts = rest.match(AMT); if (!amts) return;
-      var cur = /\bP?USD\b/.test(rest) ? 'USD' : 'ARS', cents = importe(amts[amts.length - 1]);
+      var cur = /USD\b/.test(rest) ? 'USD' : 'ARS', cents = importe(amts[amts.length - 1]);   // «PUSD», «in1UZHjTBUSD»: el banco pega USD a la referencia
       if (!(cents > 0)) return;
       var d = rest.replace(/^[*KF]\s+(?=\S)/, '').replace(/^[*KF]$/, '');
       var cuota = /\b(\d{2})\/(\d{2})\b/.exec(d); cuota = cuota ? +cuota[1] + '/' + +cuota[2] : '';
       var comp = /\b(\d{6})\b(?=[\s\d.,-]*$)/.exec(d.replace(AMT, ' ').trim()); comp = comp ? comp[1] : '';
-      d = d.replace(/([A-Za-z]{3,})\d{5,}/g, '$1 ').replace(AMT, ' ').replace(/\bP?USD\b/g, ' ').replace(/\b\d{2}\/\d{2}\b/, ' ').replace(/\b\d{5,}\b/g, ' ')
+      d = d.replace(/([A-Za-z]{3,})\d{5,}/g, '$1 ').replace(AMT, ' ').replace(/[A-Za-z\d]*USD\b/g, ' ').replace(/\b\d{2}\/\d{2}\b/, ' ').replace(/\b\d{5,}\b/g, ' ')
         .replace(/\b(?=[A-Za-z]*\d)(?=[A-Za-z\d]*[A-Za-z])[A-Za-z\d]{6,}\b/g, ' ').replace(/\s+/g, ' ').trim();
       if (!d) return;
       var key = hash([fecha, comp, cents, cur, d].join('|'));
@@ -47,6 +47,7 @@
     });
     if (!out.cierre && out.lineas.length) out.cierre = out.lineas.reduce(function (a, l) { return l.fecha > a ? l.fecha : a; }, '');
     out.dolar = dolarTarjeta(t, out.lineas);
+    out.pago = pagoDolares(t, out.lineas);
     if (!out.lineas.length) out.error = 'No encontré consumos. Si es un PDF, abrilo, copiá todo el texto y pegalo acá.';
     return out;
   }
@@ -62,16 +63,34 @@
       if (/DB\./i.test(x.nombre)) rg = x; else otros.push(x);
     }
     if (!rg) return null;
-    var tc = rg.base / usd, extra = 0, ids = [], det = ['RG 5617 ' + rg.pct + '%'];
-    if (otros.length) {
-      var base = otros[0].base, n = usdL.length, hit = null;
-      for (var mask = 1; mask < (1 << Math.min(n, 16)) && !hit; mask++) {      // qué consumos suman la base del IVA
+    var tc = rg.base / usd, extra = 0, ids = [], porId = {}, det = ['RG 5617 ' + rg.pct + '%'], vistos = {}, usados = 0;
+    var bases = {}; otros.forEach(function (o) { (bases[o.base] = bases[o.base] || []).push(o); });   // un IVA + un IIBB por cada base
+    Object.keys(bases).forEach(function (k) {
+      var base = +k, n = usdL.length, hit = null, pct = bases[k].reduce(function (a, o) { return a + o.pct; }, 0);
+      for (var mask = 1; mask < (1 << Math.min(n, 16)) && !hit; mask++) {      // qué consumos suman esa base (sin repetir los de otra)
+        if (mask & usados) continue;
         var sum = 0; for (var i = 0; i < n; i++) if (mask & (1 << i)) sum += usdL[i].cents;
         if (Math.abs(sum * tc - base) <= Math.max(2, base * 0.0005)) hit = mask;
       }
-      if (hit) { otros.forEach(function (o) { extra += o.pct; det.push(o.nombre.replace('IVA RG', 'IVA').replace('IIBB PERCEP', 'IIBB') + ' ' + o.pct + '%'); }); for (var j = 0; j < n; j++) if (hit & (1 << j)) ids.push(usdL[j].id); }
-    }
-    return { tc: Math.round(tc * 100) / 100, pct: rg.pct, extra: extra, ids: ids, detalle: det.join(' + ') };
+      if (!hit) return;
+      usados |= hit; extra = Math.max(extra, pct);
+      for (var j = 0; j < n; j++) if (hit & (1 << j)) { ids.push(usdL[j].id); porId[usdL[j].id] = pct; }
+      bases[k].forEach(function (o) { var nm = o.nombre.replace('IVA RG', 'IVA').replace('IIBB PERCEP', 'IIBB') + ' ' + o.pct + '%'; if (!vistos[nm]) { vistos[nm] = 1; det.push(nm); } });
+    });
+    return { tc: Math.round(tc * 100) / 100, pct: rg.pct, extra: extra, ids: ids, porId: porId, detalle: det.join(' + ') };
+  }
+  /** Cómo pagar el resumen sin la percepción: los USD con dólares y en pesos el total menos el DB.RG 5617.
+   *  También mira si el mes pasado se pagaron dólares con dólares y el banco no devolvió la percepción. null si no hay USD. */
+  function pagoDolares(t, lineas) {
+    var tot = /TOTAL A PAGAR\s+(\d[\d.]*,\d{2})(?:\s+(\d[\d.]*,\d{2}))?/i.exec(t);
+    var usd = tot && tot[2] ? importe(tot[2]) : lineas.filter(function (l) { return l.cur === 'USD'; }).reduce(function (a, l) { return a + l.cents; }, 0);
+    if (!(usd > 0)) return null;
+    var pesos = tot ? importe(tot[1]) : 0, percep = 0, m, re = /DB\.RG\s*\d+[^\n]*?\)\s+(\d[\d.]*,\d{2})/gi;
+    while ((m = re.exec(t))) percep += importe(m[1]);
+    var dev = 0; re = /(?:CR\.RG|DEV[^\n]{0,12}RG)\s*\d+[^\n]*?(-?\d[\d.]*,\d{2})\s*$/gim;
+    while ((m = re.exec(t))) dev += Math.abs(importe(m[1]));
+    return { usd: usd, pesos: pesos, percepcion: percep, pesosSin: pesos ? pesos - percep : 0,
+      pagoUsdAntes: /SU PAGO EN (?:USD|D[OÓ]LARES)/i.test(t), devolucion: dev };
   }
   /** USD en centavos → pesos en centavos, con tipo de cambio y % de impuestos. */
   function aPesos(usdCents, tc, pct) { return Math.round(usdCents * tc * (1 + (pct || 0) / 100)); }
@@ -312,5 +331,5 @@
   /** Fecha en que el resumen siguiente ya suele estar publicado. */
   function saleEl(lista, prox) { return dia(prox) >= 0 ? new Date((dia(prox) + demora(lista)) * 86400000).toISOString().slice(0, 10) : ''; }
 
-  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
+  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, pagoDolares: pagoDolares, importe: importe };
 });

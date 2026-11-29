@@ -281,7 +281,7 @@ const J = x => JSON.parse(JSON.stringify(x));
     const esperado = hoyAr < '2026-11-26' ? /próx\. 26 nov/ : hoyAr < '2026-11-29' ? /cerró 26 nov · sale ~29 nov/ : /ya debería estar/;
     assert.ok(esperado.test(await B.txt()), 'Ajustes dice cuándo sale el resumen siguiente');
     await B.p.click('.nav [data-v=inicio]'); await B.p.waitForTimeout(150);
-    assert.strictEqual(/Falta un resumen/.test(await B.txt()), hoyAr >= '2026-11-29', 'Inicio lo reclama recién cuando el banco suele haberlo publicado');
+    assert.strictEqual(/Falta un resumen/i.test(await B.txt()), hoyAr >= '2026-11-29', 'Inicio lo reclama recién cuando el banco suele haberlo publicado');
     await B.p.click('.nav [data-v=ajustes]'); await openAll(B.p);
     // la otra persona ve lo mismo y lo que Cuba aprendió
     await refresh(A.p); await A.p.waitForTimeout(250); await A.p.click('.nav [data-v=ajustes]'); await openAll(A.p);
@@ -301,6 +301,7 @@ const J = x => JSON.parse(JSON.stringify(x));
     await B.p.waitForSelector('.rsrow', { timeout: 10000 });
     assert.strictEqual(await B.p.inputValue('#rstc'), '500', 'lee la cotización del propio resumen');
     assert.strictEqual(await B.p.inputValue('#rspct'), '30', 'RG 5617 para todos; IVA e IIBB solo al que corresponde');
+    assert.ok(/Pagá los dólares con dólares/i.test(await B.txt()) && /US\$\s?40,00/.test(await B.txt()), 'Cuba explica cómo pagarlo sin el 30 %');
     await B.p.locator('.rsrow', { hasText: /Zorbaflix/i }).locator('.chip').click();
     await B.p.locator('.rsrow', { hasText: /Luz/i }).locator('.chip:not(.on)').click().catch(() => {});
     await B.p.click('[data-act=rsgo]');
@@ -312,6 +313,14 @@ const J = x => JSON.parse(JSON.stringify(x));
     const rep = JSON.parse(mv[col('reparto_json')]); const vals = Array.isArray(rep) ? rep.map(x => x[1]) : Object.values(rep);
     assert.deepStrictEqual(vals.slice().sort((a, b) => a - b), [191250, 573750], 'reparto 25/75 por sueldo, no mitad y mitad');
     assert.ok(/USD 10,00 × 500/.test(mv[col('nota')]), 'la nota guarda cómo se convirtió');
+    const rsUsd = J(sheet.grids.Resumenes).slice(1).filter(r => r[10] === 'si');
+    assert.strictEqual(rsUsd.length, 1, 'el resumen queda marcado con dólares (sin montos)');
+    // el recordatorio en Inicio: con los montos que quedaron solo en este celu, hasta que digo que lo pagué
+    await B.p.evaluate(() => { const k = Object.keys(localStorage).find(x => x.indexOf('cuba:pagousd:') === 0); const l = JSON.parse(localStorage.getItem(k)); l[0].venc = '2099-12-04'; localStorage.setItem(k, JSON.stringify(l)); });
+    await B.p.click('.nav [data-v=inicio]'); await B.p.waitForTimeout(150);
+    assert.ok(/Pagá los dólares con dólares/i.test(await B.txt()) && /vence el/.test(await B.txt()), 'Inicio lo recuerda');
+    await B.p.click('[data-act=usdok]'); await B.p.waitForTimeout(150);
+    assert.ok(!/Pagá los dólares con dólares/i.test(await B.txt()), '«Ya lo pagué» lo saca');
     // deshacer el lote y volver a subir el mismo resumen: tiene que cargar de nuevo (mismo id determinístico ≠ ignorado)
     B.p.once('dialog', d => d.accept());
     await B.p.click('.nav [data-v=ajustes]'); await openAll(B.p);

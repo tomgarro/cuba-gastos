@@ -37,7 +37,7 @@ var TABS = {
   Comercios: ['patron', 'comercio', 'categoria', 'veces', 'actualizado'],
   Etiquetas: ['id', 'movimiento_id', 'categoria', 'confianza', 'fuente', 'estado', 'creado_por', 'creado_en'],
   ReglasResumen: ['patron', 'comparte', 'categoria', 'veces', 'actualizado'],
-  Resumenes: ['id', 'tarjeta', 'persona_id', 'cierre', 'vencimiento', 'proximo_cierre', 'consumos', 'compartidos', 'creado_por', 'creado_en'],
+  Resumenes: ['id', 'tarjeta', 'persona_id', 'cierre', 'vencimiento', 'proximo_cierre', 'consumos', 'compartidos', 'creado_por', 'creado_en', 'paga_usd'],
   Eventos: ['id', 'nombre', 'moneda', 'desde', 'hasta', 'estado', 'creado_por', 'creado_en'],
   Personal: ['id', 'persona_id', 'blob', 'creado_en'],
   Config: ['clave', 'valor']
@@ -45,7 +45,7 @@ var TABS = {
 
 /** Pestañas que se crean solas si faltan, y columnas agregadas al final de pestañas viejas (se completan en el encabezado sin tocar los datos). */
 var TABS_NUEVAS = ['Etiquetas', 'Comercios', 'ReglasResumen', 'Resumenes', 'Eventos', 'Personal'];
-var COLS_VIEJAS = { Movimientos: [20, 21], Recurrentes: [9] };   // anchos con los que una hoja de una versión anterior puede venir
+var COLS_VIEJAS = { Movimientos: [20, 21], Recurrentes: [9], Resumenes: [10] };   // anchos con los que una hoja de una versión anterior puede venir
 
 var ENUM = {
   tipo: ['gasto', 'pago'],
@@ -1136,7 +1136,7 @@ function actionMpReportes_(req) {
     if (r.code === 200 && r.texto) { out.push({ nombre: String(x.f.file_name), creado: String(x.f.date_created || '').slice(0, 19), csv: r.texto }); bytes += r.texto.length; }
     else fallidos++;
   });
-  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.25.1', hasta: hoy };
+  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.26.0', hasta: hoy };
   if (pedido.estado === 'pedido' || pedido.estado === 'en_curso') res.pedido = true;
   if (pedido.estado === 'error') { res.pedido_error = (pedido.codigo || '?') + (pedido.texto ? ' ' + pedido.texto : ''); }
   return res;
@@ -1213,6 +1213,7 @@ function plata_(c, mon) {
 function avisarVencimientos(hoy) {
   hoy = typeof hoy === 'string' ? hoy : Utilities.formatDate(new Date(), AVISO.TZ, 'yyyy-MM-dd');
   try { avisarResumenes_(hoy); } catch (e) { console.error('resúmenes: ' + e.message); }
+  try { avisarPagosUsd_(hoy); } catch (e) { console.error('pagos en dólares: ' + e.message); }
   var props = PropertiesService.getScriptProperties();
   var sent = []; try { sent = JSON.parse(props.getProperty(AVISO.SENT_PROP) || '[]'); } catch (e) { sent = []; }
   var list = avisosPendientes_(readTab_('Recurrentes'), hoy, sent);
@@ -1468,7 +1469,7 @@ function activarResumenMensual() {
 
 function resumenOut_(r) {
   return { id: String(r.id), tarjeta: String(r.tarjeta), persona_id: String(r.persona_id), cierre: String(r.cierre), vencimiento: String(r.vencimiento),
-    proximo_cierre: String(r.proximo_cierre), consumos: Number(r.consumos) || 0, compartidos: Number(r.compartidos) || 0, subido: fechaAr_(r.creado_en) };
+    proximo_cierre: String(r.proximo_cierre), consumos: Number(r.consumos) || 0, compartidos: Number(r.compartidos) || 0, subido: fechaAr_(r.creado_en), paga_usd: String(r.paga_usd || '') === 'si' };
 }
 
 /** «2026-11-28T14:03:00Z» → día en Buenos Aires (UTC-3, sin horario de verano). */
@@ -1499,7 +1500,7 @@ function actionRegistrarResumen_(req) {
   var id = (tarjeta + '_' + persona + '_' + cierre).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
   var hay = readTab_('Resumenes').some(function (r) { return String(r.id) === id; });
   if (hay) return { ok: true, duplicado: true };
-  appendRows_(sheet_('Resumenes'), [[id, tarjeta, persona, cierre, venc, prox, Math.max(0, Number(req.consumos) || 0), Math.max(0, Number(req.compartidos) || 0), text_(req.creado_por, 40), new Date().toISOString()]], TABS.Resumenes.length);
+  appendRows_(sheet_('Resumenes'), [[id, tarjeta, persona, cierre, venc, prox, Math.max(0, Number(req.consumos) || 0), Math.max(0, Number(req.compartidos) || 0), text_(req.creado_por, 40), new Date().toISOString(), req.paga_usd === 'si' ? 'si' : '']], TABS.Resumenes.length);
   return { ok: true, id: id };
 }
 
@@ -1592,5 +1593,53 @@ function avisarResumenes_(hoy) {
   var vivos = {};                                                    // solo se guardan los cierres que siguen pendientes
   resumenesPendientes_(filas, '9999-12-31', {}).forEach(function (a) { if (estado[a.key]) vivos[a.key] = estado[a.key]; });
   props.setProperty(RES.PROP, JSON.stringify(vivos));
+  return enviados;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pagar en dólares los consumos en dólares (sin la percepción del 30 %) */
+/* Solo se guarda que el resumen tiene dólares: los montos viven en el  */
+/* celular de quien lo subió. Al celu no van montos.                    */
+/* ------------------------------------------------------------------ */
+
+var USDPAGO = { DIAS: 3, PROP: 'CUBA_AVISOS_USD' };
+
+/** Qué recordatorios de «pagá los dólares con dólares» tocan hoy: uno cuando faltan ≤3 días y otro el día del vencimiento. Pura. */
+function pagosUsdPendientes_(filas, hoy, yaAvisados) {
+  var out = [], h = dayNum_(hoy);
+  filas.forEach(function (r) {
+    if (String(r.paga_usd) !== 'si' || !isDate_(String(r.vencimiento))) return;
+    var d = dayNum_(r.vencimiento) - h;
+    if (d < 0 || d > USDPAGO.DIAS) return;
+    var etapa = d === 0 ? 'hoy' : 'pronto', key = r.id + '|' + etapa;
+    if (yaAvisados.indexOf(key) >= 0) return;
+    out.push({ key: key, persona: String(r.persona_id), tarjeta: String(r.tarjeta), venc: String(r.vencimiento), dias: d });
+  });
+  return out;
+}
+
+function diaSemana_(iso) { return ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][new Date(dayNum_(iso) * 86400000).getUTCDay()] + ' ' + diaMes_(iso); }
+
+function textoPagoUsd_(a) {
+  if (a.dias === 0) return 'Hoy vence la ' + a.tarjeta + '. Si todavía no pagaste los dólares, pagalos con dólares y no en pesos: en pesos el banco te cobra 30 % más. Los montos están en Cuba.';
+  return 'La ' + a.tarjeta + ' vence el ' + diaSemana_(a.venc) + '. 1) Comprá los dólares en el homebanking si no los tenés. 2) Pagá el saldo en dólares con dólares. ' +
+    '3) En pesos pagá el total menos la percepción del 30 % (DB.RG 5617). Si tenés débito automático, revisá que no cobre todo en pesos. Los montos exactos están en Cuba.';
+}
+
+/** Diario: recuerda a quien subió el resumen que pague los dólares con dólares. Una vez por etapa. */
+function avisarPagosUsd_(hoy) {
+  var props = PropertiesService.getScriptProperties(), sent = [];
+  try { sent = JSON.parse(props.getProperty(USDPAGO.PROP) || '[]') || []; } catch (e) { sent = []; }
+  var avisos = pagosUsdPendientes_(readTab_('Resumenes'), hoy, sent), topics = topicsOf_(), enviados = 0;
+  avisos.forEach(function (a) {
+    var msg = textoPagoUsd_(a), titulo = a.dias === 0 ? '🐕 Cuba: hoy vence la ' + a.tarjeta : '🐕 Cuba: pagá los dólares con dólares';
+    var ok = topics[a.persona] ? ntfy_(topics[a.persona], titulo, msg, a.dias === 0 ? 4 : 3) === true : false;
+    if (!ok) {
+      var mails = String(props.getProperty(AVISO.MAILS_PROP) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (mails.length) { try { MailApp.sendEmail(mails.join(','), titulo, msg + '\n' + CUBA.APP_URL, { name: 'Cuba 🐕' }); ok = true; } catch (e) { ok = false; } }
+    }
+    if (ok) { sent.push(a.key); enviados++; }
+  });
+  props.setProperty(USDPAGO.PROP, JSON.stringify(sent.slice(-60)));
   return enviados;
 }

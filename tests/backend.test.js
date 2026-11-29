@@ -682,6 +682,33 @@ t('resúmenes: el aviso que ya mandó la versión anterior cuenta (no repite el 
   assert.ok(/Sigue faltando/.test(sent[0].message));
   assert.strictEqual(JSON.parse(b.log.props.CUBA_AVISADOS).length, 2, 'no toca los avisos de vencimientos');
 });
+t('pagar en dólares: guarda solo que hay dólares y recuerda a quien lo subió, sin montos, a ≤3 días y el día del vencimiento', () => {
+  const b = withPeople();
+  b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-11-26', vencimiento: '2026-12-04', proximo_cierre: '2026-12-30', consumos: 9, compartidos: 3, creado_por: 'm1', paga_usd: 'si' });
+  b.call('registrarResumen', { tarjeta: 'MASTER', persona_id: 'm2', cierre: '2026-11-26', vencimiento: '2026-12-04', proximo_cierre: '2026-12-30', creado_por: 'm2' });
+  const rd = b.call('read'); assert.deepStrictEqual(J(rd.resumenes.map(r => r.paga_usd)), [true, false]);
+  assert.ok(!JSON.stringify(b.grids.Resumenes).match(/\d{2}\.\d{3},\d{2}/), 'en la Sheet no hay montos del resumen');
+  const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
+  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1', m2: 'cuba-t2' });
+  assert.strictEqual(b.ctx.avisarPagosUsd_('2026-11-29'), 0, 'faltan 5 días: todavía no');
+  assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-01'), 1, 'faltan 3 días');
+  assert.strictEqual(sent[0].topic, 'cuba-t1', 'solo a quien tiene los dólares');
+  assert.ok(/vie 4 dic/.test(sent[0].message) && /con dólares/.test(sent[0].message) && /DB\.RG 5617/.test(sent[0].message) && !/\d+,\d\d/.test(sent[0].message), sent[0].message);
+  assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-02'), 0, 'una vez por etapa');
+  assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-04'), 1, 'el día del vencimiento');
+  assert.ok(/^Hoy vence la VISA/.test(sent[1].message) && sent[1].priority === 4);
+  assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-05'), 0, 'vencido: no insiste');
+  b.ctx.avisarVencimientos('2026-12-04');
+  assert.strictEqual(sent.length, 2, 'el disparador diario no repite');
+});
+t('Resumenes de antes (10 columnas) suma paga_usd sola', () => {
+  const b = withPeople();
+  b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-10-29', proximo_cierre: '2026-11-26', creado_por: 'm1' });
+  b.grids.Resumenes = b.grids.Resumenes.map(r => r.slice(0, 10));
+  assert.strictEqual(b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-11-26', vencimiento: '2026-12-04', creado_por: 'm1', paga_usd: 'si' }).ok, true);
+  assert.strictEqual(b.grids.Resumenes[0][10], 'paga_usd');
+  assert.deepStrictEqual(J(b.call('read').resumenes.map(r => r.paga_usd)), [false, true]);
+});
 console.log(n + ' pruebas del backend');
 
 t('pestañas nuevas (ReglasResumen, Resumenes…) se crean solas aunque Google las traiga con 1000 filas', () => {

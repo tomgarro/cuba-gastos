@@ -1063,12 +1063,12 @@ textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,monospac
       var fecha = fechaCorta(h[1], h[2], h[3]), rest = h[4];
       if (CARGOS.test(rest)) { out.cargos++; return; }
       var amts = rest.match(AMT); if (!amts) return;
-      var cur = /\bP?USD\b/.test(rest) ? 'USD' : 'ARS', cents = importe(amts[amts.length - 1]);
+      var cur = /USD\b/.test(rest) ? 'USD' : 'ARS', cents = importe(amts[amts.length - 1]);   // «PUSD», «in1UZHjTBUSD»: el banco pega USD a la referencia
       if (!(cents > 0)) return;
       var d = rest.replace(/^[*KF]\s+(?=\S)/, '').replace(/^[*KF]$/, '');
       var cuota = /\b(\d{2})\/(\d{2})\b/.exec(d); cuota = cuota ? +cuota[1] + '/' + +cuota[2] : '';
       var comp = /\b(\d{6})\b(?=[\s\d.,-]*$)/.exec(d.replace(AMT, ' ').trim()); comp = comp ? comp[1] : '';
-      d = d.replace(/([A-Za-z]{3,})\d{5,}/g, '$1 ').replace(AMT, ' ').replace(/\bP?USD\b/g, ' ').replace(/\b\d{2}\/\d{2}\b/, ' ').replace(/\b\d{5,}\b/g, ' ')
+      d = d.replace(/([A-Za-z]{3,})\d{5,}/g, '$1 ').replace(AMT, ' ').replace(/[A-Za-z\d]*USD\b/g, ' ').replace(/\b\d{2}\/\d{2}\b/, ' ').replace(/\b\d{5,}\b/g, ' ')
         .replace(/\b(?=[A-Za-z]*\d)(?=[A-Za-z\d]*[A-Za-z])[A-Za-z\d]{6,}\b/g, ' ').replace(/\s+/g, ' ').trim();
       if (!d) return;
       var key = hash([fecha, comp, cents, cur, d].join('|'));
@@ -1077,6 +1077,7 @@ textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,monospac
     });
     if (!out.cierre && out.lineas.length) out.cierre = out.lineas.reduce(function (a, l) { return l.fecha > a ? l.fecha : a; }, '');
     out.dolar = dolarTarjeta(t, out.lineas);
+    out.pago = pagoDolares(t, out.lineas);
     if (!out.lineas.length) out.error = 'No encontré consumos. Si es un PDF, abrilo, copiá todo el texto y pegalo acá.';
     return out;
   }
@@ -1092,16 +1093,34 @@ textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,monospac
       if (/DB\./i.test(x.nombre)) rg = x; else otros.push(x);
     }
     if (!rg) return null;
-    var tc = rg.base / usd, extra = 0, ids = [], det = ['RG 5617 ' + rg.pct + '%'];
-    if (otros.length) {
-      var base = otros[0].base, n = usdL.length, hit = null;
-      for (var mask = 1; mask < (1 << Math.min(n, 16)) && !hit; mask++) {      // qué consumos suman la base del IVA
+    var tc = rg.base / usd, extra = 0, ids = [], porId = {}, det = ['RG 5617 ' + rg.pct + '%'], vistos = {}, usados = 0;
+    var bases = {}; otros.forEach(function (o) { (bases[o.base] = bases[o.base] || []).push(o); });   // un IVA + un IIBB por cada base
+    Object.keys(bases).forEach(function (k) {
+      var base = +k, n = usdL.length, hit = null, pct = bases[k].reduce(function (a, o) { return a + o.pct; }, 0);
+      for (var mask = 1; mask < (1 << Math.min(n, 16)) && !hit; mask++) {      // qué consumos suman esa base (sin repetir los de otra)
+        if (mask & usados) continue;
         var sum = 0; for (var i = 0; i < n; i++) if (mask & (1 << i)) sum += usdL[i].cents;
         if (Math.abs(sum * tc - base) <= Math.max(2, base * 0.0005)) hit = mask;
       }
-      if (hit) { otros.forEach(function (o) { extra += o.pct; det.push(o.nombre.replace('IVA RG', 'IVA').replace('IIBB PERCEP', 'IIBB') + ' ' + o.pct + '%'); }); for (var j = 0; j < n; j++) if (hit & (1 << j)) ids.push(usdL[j].id); }
-    }
-    return { tc: Math.round(tc * 100) / 100, pct: rg.pct, extra: extra, ids: ids, detalle: det.join(' + ') };
+      if (!hit) return;
+      usados |= hit; extra = Math.max(extra, pct);
+      for (var j = 0; j < n; j++) if (hit & (1 << j)) { ids.push(usdL[j].id); porId[usdL[j].id] = pct; }
+      bases[k].forEach(function (o) { var nm = o.nombre.replace('IVA RG', 'IVA').replace('IIBB PERCEP', 'IIBB') + ' ' + o.pct + '%'; if (!vistos[nm]) { vistos[nm] = 1; det.push(nm); } });
+    });
+    return { tc: Math.round(tc * 100) / 100, pct: rg.pct, extra: extra, ids: ids, porId: porId, detalle: det.join(' + ') };
+  }
+  /** Cómo pagar el resumen sin la percepción: los USD con dólares y en pesos el total menos el DB.RG 5617.
+   *  También mira si el mes pasado se pagaron dólares con dólares y el banco no devolvió la percepción. null si no hay USD. */
+  function pagoDolares(t, lineas) {
+    var tot = /TOTAL A PAGAR\s+(\d[\d.]*,\d{2})(?:\s+(\d[\d.]*,\d{2}))?/i.exec(t);
+    var usd = tot && tot[2] ? importe(tot[2]) : lineas.filter(function (l) { return l.cur === 'USD'; }).reduce(function (a, l) { return a + l.cents; }, 0);
+    if (!(usd > 0)) return null;
+    var pesos = tot ? importe(tot[1]) : 0, percep = 0, m, re = /DB\.RG\s*\d+[^\n]*?\)\s+(\d[\d.]*,\d{2})/gi;
+    while ((m = re.exec(t))) percep += importe(m[1]);
+    var dev = 0; re = /(?:CR\.RG|DEV[^\n]{0,12}RG)\s*\d+[^\n]*?(-?\d[\d.]*,\d{2})\s*$/gim;
+    while ((m = re.exec(t))) dev += Math.abs(importe(m[1]));
+    return { usd: usd, pesos: pesos, percepcion: percep, pesosSin: pesos ? pesos - percep : 0,
+      pagoUsdAntes: /SU PAGO EN (?:USD|D[OÓ]LARES)/i.test(t), devolucion: dev };
   }
   /** USD en centavos → pesos en centavos, con tipo de cambio y % de impuestos. */
   function aPesos(usdCents, tc, pct) { return Math.round(usdCents * tc * (1 + (pct || 0) / 100)); }
@@ -1342,7 +1361,7 @@ textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,monospac
   /** Fecha en que el resumen siguiente ya suele estar publicado. */
   function saleEl(lista, prox) { return dia(prox) >= 0 ? new Date((dia(prox) + demora(lista)) * 86400000).toISOString().slice(0, 10) : ''; }
 
-  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
+  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, pagoDolares: pagoDolares, importe: importe };
 });
 </script>
 <script>(function (root, factory) {
@@ -2543,6 +2562,7 @@ function viewInicio() {
   h += '<div class="actions"><button class="btn acc" data-act="new">+ Anotar gasto</button><button class="btn ghost" data-act="newpay">💸 Agregar pago</button></div>';
   if (live.length) h += '<button class="btn ghost full" style="margin:-4px 0 12px" data-act="ask">💬 Preguntale a Cuba</button>';
   if (S.mode === 'sheets') resumenFalta().forEach(function (r) { h += '<div class="card"><h3>Falta un resumen</h3><div class="stat"><span>Ya debería estar el de la ' + esc(r.tarjeta) + ' (cerró el ' + dLarga(r.proximo_cierre) + ')</span><button class="btn sm acc" data-act="rsir">Subirlo</button></div></div>'; });
+  PagoUsd.vigentes().forEach(function (p) { h += pagoUsdHtml(p, true); });
   h += viewPorPagar() + viewAjuste() + viewAvisos();
   if (tr.length) {
     h += '<div class="card"><h3>Quién le debe a quién</h3>' + tr.map(function (t) { return '<div class="transfer">' + avatar(t.from) + '<div class="grow"><b>' + esc(firstName(t.from)) + '</b> <span class="mut">→</span> <b>' + esc(firstName(t.to)) + '</b></div><div class="amt">' + C.fmt(t.cents, t.cur) + '</div></div>'; }).join('') + '</div>';
@@ -2638,7 +2658,7 @@ function viewAjustes() {
   h += '<div class="card"><h3>Traer de Splitwise</h3><p class="mut" style="margin:0 0 10px;font-size:14px">En Splitwise (web): grupo → <b>Exportar como hoja de cálculo</b>. Subí el archivo .csv o pegá su contenido acá. Los saldos finales tienen que coincidir con los de Splitwise.</p>' +
     '<input type="file" id="file" accept=".csv,text/csv,text/plain" style="margin-bottom:8px"><textarea id="paste" data-in="paste" placeholder="…o pegá el CSV acá"></textarea><button class="btn full" style="margin-top:8px" data-act="impprev">Revisar importación</button>' + (S.imp ? impHtml() : '') + lotesHtml() + '</div>';
   h += '<div class="card"><h3>Exportar</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Tu historial completo en CSV (mismo formato que Splitwise).</p><button class="btn ghost full" data-act="export">Generar CSV</button>' + (S.exportText ? '<textarea readonly id="exp">' + esc(S.exportText) + '</textarea><button class="btn sm full" style="margin-top:8px" data-act="copyexp">Copiar</button>' : '') + '</div>';
-  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.25.1</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
+  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.26.0</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
   return foldCards(h);
 }
 function pctLine(date) {
@@ -2937,11 +2957,11 @@ function rsSale(r) { // cuándo suele estar publicado el resumen siguiente (lo q
 function resumenFalta() { // resúmenes que ya deberían estar publicados y todavía no se subieron
   var hoy = today(); return misResumenes().filter(function (r) { return r.proximo_cierre && rsSale(r) && rsSale(r) <= hoy; });
 }
-function rsDolar() { var d = (S.rs && S.rs.dolar) || {}, tc = C.parseAmount(d.tc), pct = parseFloat(String(d.pct || '0').replace(',', '.')) || 0; return { tc: tc > 0 ? tc / 100 : 0, pct: pct, extra: d.extra || 0, ids: d.ids || [] }; }
+function rsDolar() { var d = (S.rs && S.rs.dolar) || {}, tc = C.parseAmount(d.tc), pct = parseFloat(String(d.pct || '0').replace(',', '.')) || 0; return { tc: tc > 0 ? tc / 100 : 0, pct: pct, extra: d.extra || 0, ids: d.ids || [], porId: d.porId || null }; }
 function rsPesos(x) { // un consumo ya en la moneda que se carga: USD → pesos con el dólar tarjeta
   if (x.cur !== 'USD') return { cents: x.cents, cur: x.cur, nota: '' };
   var d = rsDolar(); if (!d.tc) return { cents: x.cents, cur: 'USD', nota: '', sinTc: true };
-  var pc = d.pct + (d.ids.indexOf(x.id) >= 0 ? d.extra : 0);
+  var pc = d.pct + (d.porId ? d.porId[x.id] || 0 : d.ids.indexOf(x.id) >= 0 ? d.extra : 0);
   return { cents: CubaResumen.aPesos(x.cents, d.tc, pc), cur: 'ARS', nota: ' · USD ' + C.fmt(x.cents, 'USD').replace(/[^\d.,]/g, '') + ' × ' + String(d.tc).replace('.', ',') + (pc ? ' + ' + String(pc).replace('.', ',') + '% impuestos' : '') };
 }
 function repartoFecha(ids, fecha) { // si el sueldo se cargó después del gasto, se usa el más antiguo cargado (no se cae a partes iguales)
@@ -2967,6 +2987,7 @@ function viewResumen() {
   var R = S.rs, its = R.items, posibles = its.filter(function (x) { return x.estado === 'posible' && !x.otro; }), nuevos = its.filter(function (x) { return x.estado === 'nuevo' || (x.estado === 'posible' && x.otro); }), reglas = its.filter(function (x) { return x.estado === 'regla'; }), ya = its.filter(function (x) { return x.estado === 'ya'; });
   var sel = its.filter(function (x) { return rsVivo(x) && x.comparte; });
   h += '<div class="stat"><span><b>' + esc(R.tarjeta) + '</b> · cierre ' + dLarga(R.cierre) + '</span><b class="mut">' + its.length + ' consumos</b></div>';
+  if (R.pago) h += pagoUsdHtml(Object.assign({ tarjeta: R.tarjeta, venc: R.vencimiento }, R.pago), false);
   var row = function (x) {
     var i = its.indexOf(x), c = C.catInfo(x.cat);
     return '<div class="rsrow"><span class="grow"><div class="t">' + esc(x.nombre) + '</div><div class="s">' + dLarga(x.fecha) + ' · ' + c.e + ' ' + esc(c.n) + (x.why ? ' · ' + esc(x.why) : '') + '</div></span>' +
@@ -2994,6 +3015,29 @@ function viewResumen() {
     '<button class="btn ghost full" style="margin-top:6px" data-act="rsclear">Cancelar</button>';
   return h + '</div>';
 }
+// Pagar en dólares lo que se gastó en dólares: sin la percepción del 30 %. Los montos quedan solo en este celular.
+var LSUSD = 'cuba:pagousd:';
+var PagoUsd = {
+  lista: function () { try { return JSON.parse(localStorage.getItem(LSUSD + S.meId) || '[]') || []; } catch (e) { return []; } },
+  set: function (l) { try { localStorage.setItem(LSUSD + S.meId, JSON.stringify(l.slice(-6))); } catch (e) {} },
+  guardar: function (p) { this.set(this.lista().filter(function (x) { return x.k !== p.k; }).concat([p])); },
+  listo: function (k) { this.set(this.lista().map(function (x) { if (x.k === k) x.ok = 1; return x; })); },
+  vigentes: function () { var hoy = today(); return this.lista().filter(function (x) { return !x.ok && x.venc >= hoy; }); }
+};
+function pagoUsdHtml(p, enInicio) {
+  var dias = Math.round((Date.parse(p.venc + 'T00:00:00Z') - Date.parse(today() + 'T00:00:00Z')) / 86400000);
+  var cuando = !p.venc ? '' : dias === 0 ? 'vence <b>hoy</b>' : dias === 1 ? 'vence <b>mañana</b>' : 'vence el <b>' + ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][new Date(p.venc + 'T12:00:00Z').getUTCDay()] + ' ' + dLarga(p.venc) + '</b>';
+  var usd = C.fmt(p.usd, 'USD'), h = (enInicio ? '<div class="card">' + mc('piggy') + '<h3>Pagá los dólares con dólares</h3>' : '<div class="preview" style="margin:10px 0"><b>💵 Pagá los dólares con dólares</b>') +
+    '<p class="mut" style="margin:0 0 8px;font-size:14px">' + esc(p.tarjeta) + (cuando ? ' · ' + cuando : '') + '. Si pagás en pesos lo que gastaste en dólares, el banco te cobra 30 % más.</p>' +
+    '<ol style="margin:0 0 8px;padding-left:20px;font-size:14px;line-height:1.5"><li>Si no tenés dólares en la caja de ahorro, comprá <b>' + usd + '</b> en el homebanking.</li>' +
+    '<li>Pagá el saldo en dólares (<b>' + usd + '</b>) <b>con dólares</b>.</li>' +
+    (p.pesos ? '<li>En pesos pagá <b>' + C.fmt(p.pesosSin, 'ARS') + '</b>: el total (' + C.fmt(p.pesos, 'ARS') + ') menos la percepción del 30 % (' + C.fmt(p.percepcion, 'ARS') + ').</li>' : '<li>En pesos pagá el total menos la línea DB.RG 5617.</li>') +
+    '<li>Si tenés débito automático, sacalo o revisá que no cobre todo en pesos.</li></ol>';
+  if (p.pagoUsdAntes && !p.devolucion) h += '<div class="preview neg" style="font-size:13px;margin-bottom:8px">El resumen anterior lo pagaste en dólares, pero en este no veo la devolución del 30 % (CR.RG 5617). Reclamala al banco.</div>';
+  if (p.percepcion) h += '<div class="stat"><span>Te ahorrás</span><b>' + C.fmt(p.percepcion, 'ARS', { noDecimals: true }) + '</b></div>';
+  if (enInicio) h += '<button class="btn sm acc full" style="margin-top:6px" data-act="usdok" data-k="' + esc(p.k) + '" data-ahorro="' + (p.percepcion || 0) + '">Ya lo pagué</button>';
+  return h + '</div>';
+}
 function rsVivo(x) { return x.estado === 'nuevo' || x.estado === 'regla' || (x.estado === 'posible' && !!x.otro); }   // «ya» y «posible» (sin confirmar que es otro gasto) no se cargan
 function rsPersonales() { return S.rs ? S.rs.items.filter(function (x) { return rsVivo(x) && !x.comparte; }) : []; }
 function rsDe(texto) {
@@ -3001,7 +3045,7 @@ function rsDe(texto) {
   if (res.error) { S.rsMsg = res.error; render(); return; }
   var vivos = C.live(S.entries); // lo que ya está cargado
   var items = CubaResumen.clasificar(res, S.reglas, vivos, S.recs, Per.ready() ? Per.state().gastos.map(function (g) { return { id: g.id, c: g.c, m: g.m, f: g.f, d: g.d }; }) : []);
-  var dz = res.dolar; S.rs = { dolar: { tc: dz ? String(dz.tc).replace('.', ',') : '', pct: dz ? String(dz.pct) : '30', extra: dz ? dz.extra : 0, ids: dz ? dz.ids : [], det: dz ? dz.detalle : '' }, tarjeta: res.tarjeta, cierre: res.cierre, vencimiento: res.vencimiento, proximoCierre: res.proximoCierre, items: items, cargos: res.cargos }; S.rsMsg = ''; S.rsBusy = false;
+  var dz = res.dolar; S.rs = { dolar: { tc: dz ? String(dz.tc).replace('.', ',') : '', pct: dz ? String(dz.pct) : '30', extra: dz ? dz.extra : 0, ids: dz ? dz.ids : [], porId: dz ? dz.porId : null, det: dz ? dz.detalle : '' }, pago: res.pago, tarjeta: res.tarjeta, cierre: res.cierre, vencimiento: res.vencimiento, proximoCierre: res.proximoCierre, items: items, cargos: res.cargos }; S.rsMsg = ''; S.rsBusy = false;
   render();
   var duda = items.filter(function (x) { return x.estado === 'nuevo' && x.cat === 'otros'; });
   if (!duda.length) return;
@@ -3509,6 +3553,7 @@ var A = {
   },
   rsir: function () { S.tab = 'ajustes'; S.fold['Resumen de tarjeta'] = true; render(); },
   rsclear: function () { S.rs = null; S.rsMsg = ''; render(); },
+  usdok: function (el) { PagoUsd.listo(el.dataset.k); toast('¡Guau! Dólares con dólares: ' + C.fmt(+el.dataset.ahorro || 0, 'ARS', { noDecimals: true }) + ' que no se llevó el banco 🦴'); render(); },
   rstog: function (el) { var x = S.rs && S.rs.items[+el.dataset.i]; if (!x) return; x.comparte = !x.comparte; x.why = x.comparte ? 'lo marcaste compartido' : 'lo marcaste personal'; render(); },
   rsgo: function () {
     var R = S.rs; if (!R || S.readOnly || S.rsBusy) return;
@@ -3528,7 +3573,7 @@ var A = {
     });
     if (problema || entries.indexOf(null) >= 0) { toast(problema || 'No pude calcular el reparto.'); return; }
     var reglas = R.items.filter(function (x) { return rsVivo(x); }).map(function (x) { return { descripcion: CubaResumen.limpiar(x.bruto), comparte: x.comparte ? 'si' : 'no', categoria: x.comparte ? x.cat : '' }; });
-    var reg = { tarjeta: R.tarjeta, persona_id: S.meId, cierre: R.cierre, vencimiento: R.vencimiento || '', proximo_cierre: R.proximoCierre || '', consumos: R.items.length, compartidos: R.items.filter(function (x) { return rsVivo(x) && x.comparte; }).length, creado_por: S.meId };
+    var reg = { tarjeta: R.tarjeta, persona_id: S.meId, cierre: R.cierre, vencimiento: R.vencimiento || '', proximo_cierre: R.proximoCierre || '', consumos: R.items.length, compartidos: R.items.filter(function (x) { return rsVivo(x) && x.comparte; }).length, creado_por: S.meId, paga_usd: R.pago ? 'si' : '' };
     S.rsBusy = true; render();
     var cargar = entries.length ? Store.putEntries(entries, { lote: { id: loteId, origen: 'resumen', archivo: '', fecha: today(), cantidad: entries.length, moneda_original: 'ARS' } }) : Promise.resolve();
     cargar.then(function () {
@@ -3536,6 +3581,7 @@ var A = {
       // Los gastos ya quedaron. Aprender y registrar el resumen van en un solo viaje y, si fallan, no se pierde ni se repite nada.
       reglas.forEach(function (r) { var k = CubaResumen.patron(r.descripcion); if (k) S.reglas[k] = { comparte: r.comparte, categoria: r.categoria || (S.reglas[k] || {}).categoria || '' }; });   // al instante
       S.resumenes = (S.resumenes || []).concat([{ id: 'loc' + rid(), tarjeta: reg.tarjeta, persona_id: reg.persona_id, cierre: reg.cierre, vencimiento: reg.vencimiento, proximo_cierre: reg.proximo_cierre, consumos: reg.consumos, compartidos: reg.compartidos, subido: today() }]);
+      if (R.pago && R.vencimiento) PagoUsd.guardar(Object.assign({ k: reg.tarjeta + '_' + reg.cierre, tarjeta: reg.tarjeta, venc: R.vencimiento }, R.pago));   // los montos quedan solo en este celu
       Outbox.push('aprenderResumen', { reglas: reglas, resumen: reg }); Outbox.go(); return '';
     }).then(function (aviso) {
       S.rsBusy = false; S.rs = null;
@@ -3972,7 +4018,7 @@ function mpSync(auto) {
     if (r.gastos.length) partes.push(r.gastos.length + (r.gastos.length === 1 ? ' gasto nuevo' : ' gastos nuevos') + ' en Personal');
     if (nuevos.length) partes.push(nuevos.length + ' para revisar');
     if (malos) partes.push('no pude leer ' + malos + (malos === 1 ? ' reporte' : ' reportes'));
-    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.25.1 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
+    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.26.0 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
     if (d.pedido && !(d.reportes || []).length && (M.reint = (M.reint || 0) + 1) <= 3) setTimeout(function () { mpSync(true); }, 45000); else if (!d.pedido) M.reint = 0;
     var trajo = M.pidio && (d.reportes || []).length && r.gastos.length; if (d.pedido) M.pidio = true; else if ((d.reportes || []).length) M.pidio = false;
     return Per.add(ev).then(function () { if (trajo) { toast('🐕 ¡Guau! Cuba te trajo el reporte en el hocico · ' + M.msg); if (navigator.vibrate) { try { navigator.vibrate([20, 40, 20]); } catch (e) {} } } else if (partes.length || !auto) toast('Mercado Pago: ' + M.msg); });
