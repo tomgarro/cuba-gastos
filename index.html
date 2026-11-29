@@ -1328,7 +1328,21 @@ textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,monospac
     return txt;
   }
 
-  return { parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
+  // ---------------------------------------------------------------- cuándo suele salir el resumen
+  function dia(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : NaN; }
+  function fechaAr(v) { var s = String(v || ''); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; var t = Date.parse(s); return isNaN(t) ? '' : new Date(t - 3 * 3600000).toISOString().slice(0, 10); }
+  /** Días que tarda el banco en publicar el resumen de una tarjeta: lo más rápido que se subió en los últimos 4 (1 a 10;
+   *  subidas de más de 20 días no cuentan). Sin historia: 3. Igual que demoraResumen_ del Code.gs. */
+  function demora(lista) {
+    var ds = (lista || []).slice().sort(function (a, b) { return String(a.cierre) < String(b.cierre) ? -1 : 1; })
+      .map(function (r) { return dia(fechaAr(r.subido || r.creado_en)) - dia(r.cierre); })
+      .filter(function (d) { return d >= 0 && d <= 20; }).slice(-4);
+    return ds.length ? Math.max(1, Math.min(10, Math.min.apply(null, ds))) : 3;
+  }
+  /** Fecha en que el resumen siguiente ya suele estar publicado. */
+  function saleEl(lista, prox) { return dia(prox) >= 0 ? new Date((dia(prox) + demora(lista)) * 86400000).toISOString().slice(0, 10) : ''; }
+
+  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
 });
 </script>
 <script>(function (root, factory) {
@@ -2528,7 +2542,7 @@ function viewInicio() {
   var h = '<div class="hero" data-mood="' + mood + '"><div style="flex:none">' + cuba(mood, 150) + '</div><div class="bubble">' + msg + '</div></div>';
   h += '<div class="actions"><button class="btn acc" data-act="new">+ Anotar gasto</button><button class="btn ghost" data-act="newpay">💸 Agregar pago</button></div>';
   if (live.length) h += '<button class="btn ghost full" style="margin:-4px 0 12px" data-act="ask">💬 Preguntale a Cuba</button>';
-  if (S.mode === 'sheets') resumenFalta().forEach(function (r) { h += '<div class="card"><h3>Falta un resumen</h3><div class="stat"><span>Ya cerró la ' + esc(r.tarjeta) + ' (' + dLarga(r.proximo_cierre) + ')</span><button class="btn sm acc" data-act="rsir">Subirlo</button></div></div>'; });
+  if (S.mode === 'sheets') resumenFalta().forEach(function (r) { h += '<div class="card"><h3>Falta un resumen</h3><div class="stat"><span>Ya debería estar el de la ' + esc(r.tarjeta) + ' (cerró el ' + dLarga(r.proximo_cierre) + ')</span><button class="btn sm acc" data-act="rsir">Subirlo</button></div></div>'; });
   h += viewPorPagar() + viewAjuste() + viewAvisos();
   if (tr.length) {
     h += '<div class="card"><h3>Quién le debe a quién</h3>' + tr.map(function (t) { return '<div class="transfer">' + avatar(t.from) + '<div class="grow"><b>' + esc(firstName(t.from)) + '</b> <span class="mut">→</span> <b>' + esc(firstName(t.to)) + '</b></div><div class="amt">' + C.fmt(t.cents, t.cur) + '</div></div>'; }).join('') + '</div>';
@@ -2624,7 +2638,7 @@ function viewAjustes() {
   h += '<div class="card"><h3>Traer de Splitwise</h3><p class="mut" style="margin:0 0 10px;font-size:14px">En Splitwise (web): grupo → <b>Exportar como hoja de cálculo</b>. Subí el archivo .csv o pegá su contenido acá. Los saldos finales tienen que coincidir con los de Splitwise.</p>' +
     '<input type="file" id="file" accept=".csv,text/csv,text/plain" style="margin-bottom:8px"><textarea id="paste" data-in="paste" placeholder="…o pegá el CSV acá"></textarea><button class="btn full" style="margin-top:8px" data-act="impprev">Revisar importación</button>' + (S.imp ? impHtml() : '') + lotesHtml() + '</div>';
   h += '<div class="card"><h3>Exportar</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Tu historial completo en CSV (mismo formato que Splitwise).</p><button class="btn ghost full" data-act="export">Generar CSV</button>' + (S.exportText ? '<textarea readonly id="exp">' + esc(S.exportText) + '</textarea><button class="btn sm full" style="margin-top:8px" data-act="copyexp">Copiar</button>' : '') + '</div>';
-  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.25.0</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
+  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.25.1</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
   return foldCards(h);
 }
 function pctLine(date) {
@@ -2917,9 +2931,11 @@ function misResumenes() {
   var by = {}; S.resumenes.forEach(function (r) { if (r.persona_id === S.meId && (!by[r.tarjeta] || r.cierre > by[r.tarjeta].cierre)) by[r.tarjeta] = r; });
   return Object.keys(by).map(function (k) { return by[k]; });
 }
-function resumenFalta() { // resúmenes que ya cerraron y todavía no se subieron (2 días de gracia)
-  var lim = new Date(Date.parse(today() + 'T00:00:00Z') - 2 * 86400000).toISOString().slice(0, 10);
-  return misResumenes().filter(function (r) { return r.proximo_cierre && r.proximo_cierre <= lim; });
+function rsSale(r) { // cuándo suele estar publicado el resumen siguiente (lo que tarda el banco, aprendido de las subidas)
+  return CubaResumen.saleEl(S.resumenes.filter(function (x) { return x.persona_id === r.persona_id && x.tarjeta === r.tarjeta; }), r.proximo_cierre);
+}
+function resumenFalta() { // resúmenes que ya deberían estar publicados y todavía no se subieron
+  var hoy = today(); return misResumenes().filter(function (r) { return r.proximo_cierre && rsSale(r) && rsSale(r) <= hoy; });
 }
 function rsDolar() { var d = (S.rs && S.rs.dolar) || {}, tc = C.parseAmount(d.tc), pct = parseFloat(String(d.pct || '0').replace(',', '.')) || 0; return { tc: tc > 0 ? tc / 100 : 0, pct: pct, extra: d.extra || 0, ids: d.ids || [] }; }
 function rsPesos(x) { // un consumo ya en la moneda que se carga: USD → pesos con el dólar tarjeta
@@ -2938,7 +2954,11 @@ function viewResumen() {
   var mis = misResumenes();
   if (!S.rs) {
     h += '<p class="mut" style="margin:0 0 10px;font-size:14px">Subí el PDF del resumen. Cuba te muestra los consumos y vos marcás cuáles son <b>compartidos</b>: solo esos entran. Lo demás no se guarda.</p>';
-    mis.forEach(function (r) { h += '<div class="stat"><span>' + esc(r.tarjeta) + ' · último cierre ' + dLarga(r.cierre) + '</span><b class="mut">' + (r.proximo_cierre ? 'próx. ' + dLarga(r.proximo_cierre) : '') + '</b></div>'; });
+    mis.forEach(function (r) {
+      var p = r.proximo_cierre, sale = p ? rsSale(r) : '', hoy = today();
+      var der = !p ? '' : hoy < p ? 'próx. ' + dLarga(p) : hoy < sale ? 'cerró ' + dLarga(p) + ' · sale ~' + dLarga(sale) : 'ya debería estar';
+      h += '<div class="stat"><span>' + esc(r.tarjeta) + ' · último cierre ' + dLarga(r.cierre) + '</span><b class="mut">' + der + '</b></div>';
+    });
     h += '<input type="file" id="rsfile" accept=".pdf,application/pdf,.txt,text/plain" style="margin:8px 0"><textarea id="rspaste" data-in="rspaste" placeholder="…o pegá acá el texto del resumen"></textarea>' +
       '<button class="btn full" style="margin-top:8px" data-act="rsread"' + (S.readOnly ? ' disabled' : '') + '>Leer resumen</button>';
     if (S.rsMsg) h += '<div class="preview neg" style="margin-top:8px">' + esc(S.rsMsg) + '</div>';
@@ -3515,7 +3535,7 @@ var A = {
       if (pers.length) Per.add(pers.map(function (x) { return { id: ('r' + x.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64), t: 'g', f: x.fecha, d: x.nombre, c: x.cents, m: x.cur, k: x.cat || 'otros' }; }));   // id fijo: cargar el mismo resumen dos veces no repite nada
       // Los gastos ya quedaron. Aprender y registrar el resumen van en un solo viaje y, si fallan, no se pierde ni se repite nada.
       reglas.forEach(function (r) { var k = CubaResumen.patron(r.descripcion); if (k) S.reglas[k] = { comparte: r.comparte, categoria: r.categoria || (S.reglas[k] || {}).categoria || '' }; });   // al instante
-      S.resumenes = (S.resumenes || []).concat([{ id: 'loc' + rid(), tarjeta: reg.tarjeta, persona_id: reg.persona_id, cierre: reg.cierre, vencimiento: reg.vencimiento, proximo_cierre: reg.proximo_cierre, consumos: reg.consumos, compartidos: reg.compartidos }]);
+      S.resumenes = (S.resumenes || []).concat([{ id: 'loc' + rid(), tarjeta: reg.tarjeta, persona_id: reg.persona_id, cierre: reg.cierre, vencimiento: reg.vencimiento, proximo_cierre: reg.proximo_cierre, consumos: reg.consumos, compartidos: reg.compartidos, subido: today() }]);
       Outbox.push('aprenderResumen', { reglas: reglas, resumen: reg }); Outbox.go(); return '';
     }).then(function (aviso) {
       S.rsBusy = false; S.rs = null;
@@ -3952,7 +3972,7 @@ function mpSync(auto) {
     if (r.gastos.length) partes.push(r.gastos.length + (r.gastos.length === 1 ? ' gasto nuevo' : ' gastos nuevos') + ' en Personal');
     if (nuevos.length) partes.push(nuevos.length + ' para revisar');
     if (malos) partes.push('no pude leer ' + malos + (malos === 1 ? ' reporte' : ' reportes'));
-    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.25.0 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
+    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.25.1 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
     if (d.pedido && !(d.reportes || []).length && (M.reint = (M.reint || 0) + 1) <= 3) setTimeout(function () { mpSync(true); }, 45000); else if (!d.pedido) M.reint = 0;
     var trajo = M.pidio && (d.reportes || []).length && r.gastos.length; if (d.pedido) M.pidio = true; else if ((d.reportes || []).length) M.pidio = false;
     return Per.add(ev).then(function () { if (trajo) { toast('🐕 ¡Guau! Cuba te trajo el reporte en el hocico · ' + M.msg); if (navigator.vibrate) { try { navigator.vibrate([20, 40, 20]); } catch (e) {} } } else if (partes.length || !auto) toast('Mercado Pago: ' + M.msg); });

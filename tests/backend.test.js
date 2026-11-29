@@ -639,13 +639,48 @@ t('resúmenes de tarjeta: registrar es idempotente, las reglas se comparten y av
   // avisos: sin gracia no avisa; pasada la gracia avisa una sola vez
   const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
   b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1', m2: 'cuba-t2' });
-  assert.strictEqual(b.ctx.avisarResumenes_('2026-11-27'), 0, '2 días de gracia');
+  // sin historia de cuándo sale (la única subida fue tardía) espera 3 días: el banco no lo publica el día del cierre
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-11-28'), 0, 'todavía no suele estar publicado');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-29'), 1);
   assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].topic, 'cuba-t1', 'solo a quien sube el resumen');
-  assert.ok(/VISA/.test(sent[0].message) && !/\d{2}\.\d{3}/.test(sent[0].message), 'sin montos');
-  assert.strictEqual(b.ctx.avisarResumenes_('2026-12-02'), 0, 'una vez por cierre');
+  assert.ok(/VISA/.test(sent[0].message) && /Ya debería estar/.test(sent[0].message) && /26 nov/.test(sent[0].message) && !/\d{2}\.\d{3}/.test(sent[0].message), 'sin montos: ' + sent[0].message);
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-11-30'), 0, 'no todos los días');
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-12-01'), 1, 'insiste cada 2 días hasta que se sube');
+  assert.ok(/Sigue faltando/.test(sent[1].message) && /Vence alrededor del 9 dic/.test(sent[1].message), sent[1].message);
   b.call('registrarResumen', Object.assign({}, base, { cierre: '2026-11-26', proximo_cierre: '2026-12-29' }));
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-12-03'), 0, 'subido el siguiente, deja de insistir');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-12-20'), 0, 'subido el siguiente, no avisa');
+  assert.deepStrictEqual(Object.keys(JSON.parse(b.log.props.CUBA_AVISOS_RESUMEN)), [], 'no acumula cierres ya resueltos');
+});
+t('resúmenes: aprende cuánto tarda el banco en publicarlo y no insiste para siempre', () => {
+  const b = withPeople(), D = b.ctx.demoraResumen_;
+  assert.strictEqual(D([]), 3, 'sin historia: 3 días');
+  const h = [{ cierre: '2026-08-27', creado_en: '2026-09-02T15:00:00Z' }, { cierre: '2026-09-29', creado_en: '2026-10-05T01:00:00Z' }, { cierre: '2026-10-29', creado_en: '2026-11-25T12:00:00Z' }];
+  assert.strictEqual(D(h), 5, 'lo más rápido que se pudo subir (6 y 5 días; 01 h UTC es el 4 en Buenos Aires); la subida de 27 días no cuenta');
+  assert.strictEqual(D([{ cierre: '2026-09-29', subido: '2026-09-29' }]), 1, 'nunca el mismo día del cierre');
+  assert.strictEqual(D([{ cierre: '2026-09-29', subido: '2026-10-14' }]), 10, 'tope de 10 días');
+  const fila = (c, sub, prox, venc) => ({ tarjeta: 'VISA', persona_id: 'm1', cierre: c, vencimiento: venc, proximo_cierre: prox, creado_en: sub });
+  const filas = [fila('2026-09-29', '2026-10-05T12:00:00Z', '2026-10-29', '2026-10-09'), fila('2026-10-29', '2026-11-04T12:00:00Z', '2026-11-26', '2026-11-09')];
+  const P = b.ctx.resumenesPendientes_;
+  assert.strictEqual(P(filas, '2026-12-01', {}).length, 0, 'aprendió 6 días: el 1/12 todavía no');
+  const a = P(filas, '2026-12-02', {}); assert.strictEqual(a.length, 1); assert.strictEqual(a[0].venc, '2026-12-07', 'vencimiento estimado con el mismo intervalo');
+  assert.strictEqual(a[0].ultimo, false);
+  assert.strictEqual(P(filas, '2026-12-04', { 'VISA|m1|2026-11-26': { n: 1, ult: '2026-12-02' } })[0].ultimo, true, 'cerca del vencimiento: último aviso');
+  assert.strictEqual(P(filas, '2026-12-06', { 'VISA|m1|2026-11-26': { n: 2, ult: '2026-12-04', fin: true } }).length, 0, 'después del último, se calla');
+  assert.strictEqual(P(filas, '2027-01-30', { 'VISA|m1|2026-11-26': { n: 6, ult: '2026-12-20' } }).length, 0, 'tope de avisos');
+  assert.ok(/^Último aviso/.test(b.ctx.textoAvisoResumen_(Object.assign({}, a[0], { ultimo: true }), '2026-12-04')));
+});
+
+t('resúmenes: el aviso que ya mandó la versión anterior cuenta (no repite el mismo día)', () => {
+  const b = withPeople();
+  b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-10-29', vencimiento: '2026-11-11', proximo_cierre: '2026-11-26', creado_por: 'm1' });
+  const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
+  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1' });
+  b.log.props.CUBA_AVISADOS = JSON.stringify(['resumen:VISA|m1:2026-11-26', 'rec1|2026-11-20|hoy']);
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-11-29'), 0, 'ya avisó el 28');
+  assert.strictEqual(b.ctx.avisarResumenes_('2026-11-30'), 1);
+  assert.ok(/Sigue faltando/.test(sent[0].message));
+  assert.strictEqual(JSON.parse(b.log.props.CUBA_AVISADOS).length, 2, 'no toca los avisos de vencimientos');
 });
 console.log(n + ' pruebas del backend');
 
@@ -778,7 +813,7 @@ t('mpReportes devuelve los códigos de Mercado Pago y «Probar Mercado Pago» mu
   const resp = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
   b.ctx.UrlFetchApp = { fetch: u => /release_report/.test(u) ? resp(404, { message: 'not found' }) : resp(200, []) };
   const r = b.call('mpReportes', { clave: 'ABCD-1234-EF56' });
-  assert.strictEqual(r.codigos, 'release:404 settlement:200(0)'); assert.strictEqual(r.listados, 0); assert.strictEqual(r.v, '0.25.0');
+  assert.strictEqual(r.codigos, 'release:404 settlement:200(0)'); assert.strictEqual(r.listados, 0); assert.strictEqual(r.v, require('../package.json').version, 'el script dice la misma versión que la app');
   let msg = ''; b.ctx.SpreadsheetApp = { getUi: () => ({ alert: (t, m) => { msg = t + ' ' + m; }, ButtonSet: { OK: 1 } }) };
   vm.runInContext('probarMercadoPago()', b.ctx);
   assert.ok(/release_report: código 404/.test(msg) && /settlement_report: 200, 0 reportes/.test(msg) && !/APP_USR/.test(msg), msg);

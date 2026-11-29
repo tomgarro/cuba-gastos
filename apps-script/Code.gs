@@ -1136,7 +1136,7 @@ function actionMpReportes_(req) {
     if (r.code === 200 && r.texto) { out.push({ nombre: String(x.f.file_name), creado: String(x.f.date_created || '').slice(0, 19), csv: r.texto }); bytes += r.texto.length; }
     else fallidos++;
   });
-  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.25.0', hasta: hoy };
+  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.25.1', hasta: hoy };
   if (pedido.estado === 'pedido' || pedido.estado === 'en_curso') res.pedido = true;
   if (pedido.estado === 'error') { res.pedido_error = (pedido.codigo || '?') + (pedido.texto ? ' ' + pedido.texto : ''); }
   return res;
@@ -1468,7 +1468,23 @@ function activarResumenMensual() {
 
 function resumenOut_(r) {
   return { id: String(r.id), tarjeta: String(r.tarjeta), persona_id: String(r.persona_id), cierre: String(r.cierre), vencimiento: String(r.vencimiento),
-    proximo_cierre: String(r.proximo_cierre), consumos: Number(r.consumos) || 0, compartidos: Number(r.compartidos) || 0 };
+    proximo_cierre: String(r.proximo_cierre), consumos: Number(r.consumos) || 0, compartidos: Number(r.compartidos) || 0, subido: fechaAr_(r.creado_en) };
+}
+
+/** «2026-11-28T14:03:00Z» → día en Buenos Aires (UTC-3, sin horario de verano). */
+function fechaAr_(v) {
+  var s = String(v || ''); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var t = Date.parse(s); return isNaN(t) ? '' : new Date(t - 3 * 3600000).toISOString().slice(0, 10);
+}
+
+/** Cuántos días tarda el banco en publicar el resumen de esta tarjeta. Lo más rápido que se pudo subir en los últimos 4
+ *  (antes no estaba); se ignoran subidas muy tardías (cargas viejas). Sin historia: RES.DEMORA. Igual que CubaResumen.demora. */
+function demoraResumen_(lista) {
+  var ds = (lista || []).slice().sort(function (a, b) { return String(a.cierre) < String(b.cierre) ? -1 : 1; })
+    .map(function (r) { return dayNum_(fechaAr_(r.subido || r.creado_en)) - dayNum_(r.cierre); })
+    .filter(function (d) { return d >= 0 && d <= RES.TARDE; }).slice(-4);
+  if (!ds.length) return RES.DEMORA;
+  return Math.max(RES.MIN, Math.min(RES.MAX, Math.min.apply(null, ds)));
 }
 
 /** Anota que un resumen ya se subió (no guarda los consumos: los compartidos son movimientos y lo demás no se guarda). Idempotente. */
@@ -1517,33 +1533,64 @@ function actionAprenderResumen_(req) {
   return { ok: true, nuevas: nuevas.length, actualizadas: cambios };
 }
 
-/** Diario: si ya pasó el cierre de la tarjeta y no se subió el resumen siguiente, avisa a quien lo sube (una vez por cierre). */
+var RES = { DEMORA: 3, MIN: 1, MAX: 10, TARDE: 20, CADA: 2, VECES: 6, PROP: 'CUBA_AVISOS_RESUMEN' };
+
+function sumarDias_(iso, n) { return new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+
+/** Qué resúmenes hay que reclamar hoy. Pura: no manda nada.
+ *  Primer aviso cuando suele estar publicado (cierre + demora aprendida); después cada RES.CADA días hasta que se sube
+ *  (o RES.VECES avisos). `estado`: { clave: { n, ult } }. */
+function resumenesPendientes_(filas, hoy, estado) {
+  var grupos = {}, out = [], h = dayNum_(hoy);
+  filas.forEach(function (r) { var k = r.tarjeta + '|' + r.persona_id; (grupos[k] = grupos[k] || []).push(r); });
+  Object.keys(grupos).forEach(function (k) {
+    var g = grupos[k], r = g.reduce(function (a, b) { return String(b.cierre) > String(a.cierre) ? b : a; });
+    var prox = String(r.proximo_cierre || ''); if (!isDate_(prox)) return;
+    var demora = demoraResumen_(g), key = k + '|' + prox, e = estado[key] || { n: 0, ult: '' };
+    var listo = sumarDias_(prox, demora);
+    if (e.fin || e.n >= RES.VECES) return;
+    if (e.n === 0 ? h < dayNum_(listo) : h < dayNum_(e.ult) + RES.CADA) return;
+    var venc = '';                                                   // vencimiento estimado: el mismo intervalo que el último
+    if (isDate_(String(r.vencimiento)) && isDate_(String(r.cierre))) venc = sumarDias_(prox, dayNum_(r.vencimiento) - dayNum_(r.cierre));
+    out.push({ key: key, persona: String(r.persona_id), tarjeta: String(r.tarjeta), prox: prox, n: e.n, demora: demora, venc: venc,
+      ultimo: e.n + 1 >= RES.VECES || (venc && dayNum_(venc) - h <= 3) });
+  });
+  return out;
+}
+
+function diaMes_(iso) { var m = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']; return +iso.slice(8, 10) + ' ' + m[+iso.slice(5, 7) - 1]; }
+
+function textoAvisoResumen_(a, hoy) {
+  var cerro = 'el resumen de la ' + a.tarjeta + ' (cerró el ' + diaMes_(a.prox) + ')';
+  var venc = a.venc ? (dayNum_(a.venc) >= dayNum_(hoy) ? ' Vence alrededor del ' + diaMes_(a.venc) + '.' : '') : '';
+  if (a.ultimo) return 'Último aviso: sigue faltando ' + cerro + '.' + venc + ' Subilo en Cuba así sumo lo compartido.';
+  if (a.n === 0) return 'Ya debería estar ' + cerro + '. Subilo en Cuba así sumo lo compartido. Si el banco todavía no lo publicó, te vuelvo a avisar en ' + RES.CADA + ' días.';
+  return 'Sigue faltando ' + cerro + '.' + venc + ' Si todavía no salió, te vuelvo a avisar en ' + RES.CADA + ' días.';
+}
+
+/** Diario: reclama el resumen que falta a quien lo sube, cuando el banco ya suele haberlo publicado, y vuelve a avisar
+ *  cada RES.CADA días hasta que se sube. */
 function avisarResumenes_(hoy) {
-  var props = PropertiesService.getScriptProperties(), sent = [];
-  try { sent = JSON.parse(props.getProperty(AVISO.SENT_PROP) || '[]'); } catch (e) { sent = []; }
-  var ultimo = {};
-  readTab_('Resumenes').forEach(function (r) {
-    var k = r.tarjeta + '|' + r.persona_id;
-    if (!ultimo[k] || String(r.cierre) > String(ultimo[k].cierre)) ultimo[k] = r;
+  var props = PropertiesService.getScriptProperties(), estado = {}, viejos = [];
+  try { estado = JSON.parse(props.getProperty(RES.PROP) || '{}') || {}; } catch (e) { estado = {}; }
+  try { viejos = JSON.parse(props.getProperty(AVISO.SENT_PROP) || '[]'); } catch (e) { viejos = []; }
+  var filas = readTab_('Resumenes');
+  viejos.forEach(function (s) {                                     // avisos de la versión anterior (uno por cierre, a los 2 días)
+    var m = /^resumen:(.+):(\d{4}-\d{2}-\d{2})$/.exec(String(s)); if (!m) return;
+    var key = m[1] + '|' + m[2]; if (!estado[key]) estado[key] = { n: 1, ult: sumarDias_(m[2], 2) };
   });
-  var topics = topicsOf_(), avisos = [];
-  Object.keys(ultimo).forEach(function (k) {
-    var r = ultimo[k], prox = String(r.proximo_cierre || ''); if (!prox) return;
-    var limite = new Date(Date.parse(prox + 'T00:00:00Z') + 2 * 86400000).toISOString().slice(0, 10);   // 2 días de gracia
-    if (hoy < limite) return;
-    var key = 'resumen:' + k + ':' + prox; if (sent.indexOf(key) >= 0) return;
-    avisos.push({ key: key, persona: String(r.persona_id), tarjeta: String(r.tarjeta), prox: prox });
-  });
-  var enviados = 0;
+  var avisos = resumenesPendientes_(filas, hoy, estado), topics = topicsOf_(), enviados = 0;
   avisos.forEach(function (a) {
-    var mensaje = 'Ya cerró el resumen de la ' + a.tarjeta + ' (' + a.prox + '). Subilo en Cuba así sumo lo compartido.';
-    var ok = topics[a.persona] ? ntfy_(topics[a.persona], '🐕 Cuba: falta un resumen', mensaje, 3) === true : false;
+    var mensaje = textoAvisoResumen_(a, hoy);
+    var ok = topics[a.persona] ? ntfy_(topics[a.persona], '🐕 Cuba: falta un resumen', mensaje, a.ultimo ? 4 : 3) === true : false;
     if (!ok) {
       var mails = String(props.getProperty(AVISO.MAILS_PROP) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
       if (mails.length) { try { MailApp.sendEmail(mails.join(','), '🐕 Cuba: falta subir un resumen', mensaje + '\n' + CUBA.APP_URL, { name: 'Cuba 🐕' }); ok = true; } catch (e) { ok = false; } }
     }
-    if (ok) { sent.push(a.key); enviados++; }
+    if (ok) { estado[a.key] = { n: a.n + 1, ult: hoy, fin: !!a.ultimo }; enviados++; }
   });
-  if (enviados) props.setProperty(AVISO.SENT_PROP, JSON.stringify(sent.slice(-80)));
+  var vivos = {};                                                    // solo se guardan los cierres que siguen pendientes
+  resumenesPendientes_(filas, '9999-12-31', {}).forEach(function (a) { if (estado[a.key]) vivos[a.key] = estado[a.key]; });
+  props.setProperty(RES.PROP, JSON.stringify(vivos));
   return enviados;
 }

@@ -276,6 +276,13 @@ const J = x => JSON.parse(JSON.stringify(x));
     assert.ok(/3 ya estaban cargados/.test(await B.txt()), 'reconoce lo que ya está');
     assert.ok(await B.p.locator('[data-act=rsgo]').isDisabled(), 'nada nuevo que cargar');
     await B.p.click('[data-act=rsclear]');
+    // cuándo sale el próximo: cierre 26/11 y sin historia útil (se subió tarde) → suele estar el 29/11
+    const hoyAr = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    const esperado = hoyAr < '2026-11-26' ? /próx\. 26 nov/ : hoyAr < '2026-11-29' ? /cerró 26 nov · sale ~29 nov/ : /ya debería estar/;
+    assert.ok(esperado.test(await B.txt()), 'Ajustes dice cuándo sale el resumen siguiente');
+    await B.p.click('.nav [data-v=inicio]'); await B.p.waitForTimeout(150);
+    assert.strictEqual(/Falta un resumen/.test(await B.txt()), hoyAr >= '2026-11-29', 'Inicio lo reclama recién cuando el banco suele haberlo publicado');
+    await B.p.click('.nav [data-v=ajustes]'); await openAll(B.p);
     // la otra persona ve lo mismo y lo que Cuba aprendió
     await refresh(A.p); await A.p.waitForTimeout(250); await A.p.click('.nav [data-v=ajustes]'); await openAll(A.p);
     await A.p.setInputFiles('#rsfile', pdf); await A.p.waitForSelector('.rsrow', { timeout: 10000 });

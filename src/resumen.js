@@ -298,5 +298,19 @@
     return txt;
   }
 
-  return { parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
+  // ---------------------------------------------------------------- cuándo suele salir el resumen
+  function dia(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : NaN; }
+  function fechaAr(v) { var s = String(v || ''); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; var t = Date.parse(s); return isNaN(t) ? '' : new Date(t - 3 * 3600000).toISOString().slice(0, 10); }
+  /** Días que tarda el banco en publicar el resumen de una tarjeta: lo más rápido que se subió en los últimos 4 (1 a 10;
+   *  subidas de más de 20 días no cuentan). Sin historia: 3. Igual que demoraResumen_ del Code.gs. */
+  function demora(lista) {
+    var ds = (lista || []).slice().sort(function (a, b) { return String(a.cierre) < String(b.cierre) ? -1 : 1; })
+      .map(function (r) { return dia(fechaAr(r.subido || r.creado_en)) - dia(r.cierre); })
+      .filter(function (d) { return d >= 0 && d <= 20; }).slice(-4);
+    return ds.length ? Math.max(1, Math.min(10, Math.min.apply(null, ds))) : 3;
+  }
+  /** Fecha en que el resumen siguiente ya suele estar publicado. */
+  function saleEl(lista, prox) { return dia(prox) >= 0 ? new Date((dia(prox) + demora(lista)) * 86400000).toISOString().slice(0, 10) : ''; }
+
+  return { demora: demora, saleEl: saleEl, parseResumen: parseResumen, limpiar: limpiar, nombreGasto: nombreGasto, patron: patron, clasificar: clasificar, pdfTexto: pdfTexto, aPesos: aPesos, dolarTarjeta: dolarTarjeta, importe: importe };
 });

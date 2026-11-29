@@ -66,3 +66,14 @@ t('dólar tarjeta: cotización leída de las percepciones del resumen y conversi
   assert.strictEqual(R.aPesos(1000, 500, 53), 765000, 'USD 10 → $7.650,00 en centavos');
   assert.strictEqual(R.parseResumen(TXT).dolar, null, 'sin percepciones no inventa cotización');
 });
+
+t('demora: cuándo suele salir el resumen (igual que en el Code.gs)', () => {
+  assert.strictEqual(R.demora([]), 3);
+  const h = [{ cierre: '2026-08-27', subido: '2026-09-02' }, { cierre: '2026-09-29', creado_en: '2026-10-05T01:00:00Z' }, { cierre: '2026-10-29', subido: '2026-11-25' }];
+  assert.strictEqual(R.demora(h), 5);
+  assert.strictEqual(R.saleEl(h, '2026-11-26'), '2026-12-01');
+  assert.strictEqual(R.saleEl([], '2026-11-26'), '2026-11-29');
+  assert.strictEqual(R.saleEl([], ''), '');
+  const gs = require('fs').readFileSync(require('path').join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
+  assert.ok(/DEMORA: 3, MIN: 1, MAX: 10, TARDE: 20/.test(gs), 'si cambian los números del Code.gs, cambialos también en resumen.js');
+});

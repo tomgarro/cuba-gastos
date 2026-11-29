@@ -94,6 +94,10 @@ Orden por dependencia. Marcar a medida que se completa.
 - Regla nueva de seguridad: lo único que Cuba escribe en Mercado Pago es pedir un reporte (y su configuración mínima si falta), con lista cerrada de rutas en `mpPost_`. `secretos.test.js` y `backend.test.js` lo prueban.
 - Menú «Probar Mercado Pago» muestra también la configuración de reportes y cuándo se pidió el último.
 
+## v0.25.1
+- Aviso de resumen de tarjeta a tiempo: ya no sale a los 2 días del cierre sino cuando el banco suele haberlo publicado. Cuba aprende cuántos días tarda cada tarjeta (lo más rápido que se subió en los últimos 4 resúmenes, de 1 a 10 días; sin historia, 3).
+- Si falta, insiste cada 2 días hasta que se sube (máximo 6 avisos) y el último avisa el vencimiento estimado. Inicio lo reclama con el mismo criterio y Ajustes dice «sale ~29 nov». El estado vive en la propiedad `CUBA_AVISOS_RESUMEN`; el aviso que ya mandó la versión anterior cuenta. Hay que republicar el `Code.gs`.
+
 ## v0.25.0
 - Pestaña **Calculadora** (monto → cuánto le toca a cada uno según el último sueldo cargado de cada uno); sale de Ajustes.
 - Pagos con concepto y vinculados a un gasto (`salda_id`), botón **Saldar este gasto** en el detalle del gasto y marca «✓ saldado» / «falta $X» en la lista. Hay que republicar el `Code.gs` (columna nueva en `Movimientos`, se completa sola).
