@@ -100,7 +100,7 @@ async function claves() {
     '<style>body{font:16px system-ui;max-width:640px;margin:24px auto;padding:0 16px}textarea{width:100%;height:80px;font:13px monospace}</style>' +
     '<h1>🐕 Claves de Cuba</h1><p>Copiá cada valor en <b>Settings → Variables and Secrets → Add</b>, tipo <b>Secret</b>, con este nombre exacto. ' +
     'No los mandes por chat ni los guardes en otro lado. Si recargás esta página salen otras: usá las de una sola vez.</p>' +
-    caja('VAPID_JWK', jwk) + caja('PUSH_TOKEN', token) + '<p>El PUSH_TOKEN lo vas a pegar también en la Sheet (🐕 Cuba → Activar notificaciones).</p>',
+    caja('VAPID_JWK', jwk) + caja('PUSH_TOKEN', token) + '<p>El PUSH_TOKEN lo vas a pegar también en la Sheet (🐕 Cuba → Conectar notificaciones).</p>',
   { headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' } });
 }
 
