@@ -21,7 +21,7 @@ Orden por dependencia. Marcar a medida que se completa.
 - [x] Categorización: memoria de comercios, Gemini Flash-Lite, cola de dudosos
 - [x] Presupuestos por categoría con semáforo (en Personal, v0.19; falta el tope de los gastos compartidos)
 - [x] Gastos recurrentes y vencimientos («Por pagar» en Inicio, monto que se actualiza y aviso de suba)
-- [x] Calendario `.ics` de vencimientos (botón en Recurrentes, v0.19; Telegram descartado)
+- [x] Calendario `.ics` de vencimientos (botón en Recurrentes, v0.19)
 - [x] Detector de anomalías y duplicados (en Personal, v0.19; falta aplicarlo a lo compartido)
 - [ ] Notificaciones web (Android y iPhone con la app instalada)
 
@@ -40,7 +40,7 @@ Orden por dependencia. Marcar a medida que se completa.
 - [ ] Mercado Pago
 - [ ] Bancos: solo importación de resúmenes
 
-- v0.6: avisos de vencimientos por mail + notificación nativa (ntfy). Telegram descartado por decisión del usuario.
+- v0.6: avisos de vencimientos por mail + notificación nativa (ntfy).
 - v0.6.2: importación de Splitwise con mapeo de nombres, moneda del lote y Deshacer desde Ajustes.
 
 - v0.19: pestaña Personal. Cada uno lleva su economía propia, cifrada con AES-GCM en el celular (la clave nunca sale; código de recuperación de 13 grupos). A la Sheet llegan bloques ilegibles en la pestaña `Personal`. Incluye carga rápida (voz, «ayer», «u$s», cuotas), topes con semáforo, «¿me alcanza?» con el sueldo vigente, metas, duplicados y rarezas, pasar a compartido, CSV y los consumos no compartidos de un resumen de tarjeta.
