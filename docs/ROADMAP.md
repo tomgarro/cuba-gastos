@@ -115,3 +115,6 @@ Orden por dependencia. Marcar a medida que se completa.
 - **Notificaciones de la app, sin ntfy.** Cuba avisa con notificaciones propias (Web Push), en Android y en iPhone con la app en la pantalla de inicio. Ajustes → Notificaciones: activar, probar y desactivar en cada celular.
 - Las firma y cifra un Worker de Cloudflare (`push-worker/cuba-push.mjs`, sin dependencias; guía en `push-worker/README.md`). Apps Script guarda las suscripciones en Propiedades, borra solas las que ya no existen y cae al mail si no llega.
 - Menú nuevo en la Sheet: «Conectar notificaciones (Cloudflare)». Se sacó todo lo de ntfy. Hay que republicar el `Code.gs`.
+
+## v0.27.2
+- El ícono chico de las notificaciones (barra de estado de Android) es la cara de Cuba en vez de un cuadrado: `icons/badge-96.png`, blanca sobre transparente, porque Android usa solo la transparencia.

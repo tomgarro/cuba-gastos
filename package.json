@@ -1,6 +1,6 @@
 {
   "name": "cuba-gastos",
-  "version": "0.27.0",
+  "version": "0.27.2",
   "private": true,
   "description": "Cuba: gastos de a dos (PWA)",
   "scripts": {

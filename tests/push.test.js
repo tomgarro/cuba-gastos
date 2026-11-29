@@ -87,7 +87,7 @@ const subtle = crypto.subtle;
       clients: { matchAll: () => Promise.resolve([]), openWindow: u => { opened.push(u); return Promise.resolve(); }, claim: () => Promise.resolve() }, skipWaiting: () => {} };
     vm.runInNewContext(fs.readFileSync(require('path').join(__dirname, '..', 'sw.js'), 'utf8'), { self, caches: {}, location: { origin: 'https://tomgarro.github.io' }, URL, Response, fetch: () => {} });
     let w; on.push({ data: { json: () => ({ title: '🐕 Cuba', body: 'Vence la VISA', url: 'https://tomgarro.github.io/cuba-gastos/' }) }, waitUntil: x => { w = x; } }); await w;
-    assert.strictEqual(shown[0].t, '🐕 Cuba'); assert.strictEqual(shown[0].o.body, 'Vence la VISA'); assert.strictEqual(shown[0].o.icon, 'icons/icon-192.png');
+    assert.strictEqual(shown[0].t, '🐕 Cuba'); assert.strictEqual(shown[0].o.body, 'Vence la VISA'); assert.strictEqual(shown[0].o.icon, 'icons/icon-192.png'); assert.strictEqual(shown[0].o.badge, 'icons/badge-96.png', 'ícono chico: silueta de Cuba (Android usa solo la transparencia)');
     on.push({ data: null, waitUntil: x => { w = x; } }); await w; assert.strictEqual(shown[1].t, 'Cuba', 'aunque llegue vacío, muestra algo');
     on.notificationclick({ notification: { close() {}, data: { url: 'https://tomgarro.github.io/cuba-gastos/' } }, waitUntil: x => { w = x; } }); await w;
     assert.deepStrictEqual(opened, ['https://tomgarro.github.io/cuba-gastos/']);
