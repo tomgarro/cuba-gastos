@@ -7,8 +7,8 @@ Celular (PWA en GitHub Pages)
 Google Apps Script  ──►  Google Sheet (única base de datos)
    │   │                    pestañas: ver ESQUEMA_SHEET.md
    │   ├──► Gemini Flash-Lite   (clave en Script Properties)
-   │   ├──► Telegram Bot        (avisos al subir o saldar un gasto)
-   │   └──► MailApp             (resumen mensual con tips)
+   │   ├──► Worker de Cloudflare ──► servidor de push de Google/Apple ──► notificación en el celu
+   │   └──► MailApp             (avisos de respaldo y resumen mensual)
    └──► Drive                   (PDF de cierres, comprobantes)
 ```
 
@@ -47,8 +47,10 @@ Privacidad: la plataforma gratuita de Gemini puede usar los datos para mejorar s
 
 ## Notificaciones
 
-- **Telegram:** canal principal; funciona igual en iPhone y Android.
-- **Web push:** extra. En Android funciona desde Chrome. En iPhone solo con la app agregada a la pantalla de inicio, iOS 16.4 o superior, y con el permiso pedido tras un toque del usuario. Necesita una función aparte que guarde las suscripciones y envíe los avisos.
+- **Web Push de la PWA (desde v0.27):** canal principal. Reemplaza a ntfy (v0.6–v0.26); Telegram se descartó. En Android funciona desde Chrome. En iPhone solo con la app agregada a la pantalla de inicio, iOS 16.4 o superior, y con el permiso pedido tras un toque.
+- **Por qué un Worker de Cloudflare:** cada aviso se firma (VAPID, ES256) y se cifra (RFC 8291) antes de entregarlo al servidor de push. Apps Script no tiene esa criptografía; un Worker sí (WebCrypto), gratis y sin dependencias. El código está en `push-worker/` y su guía en `push-worker/README.md`. Se descartó Firebase: suma una librería a la app y más configuración.
+- **Dónde vive cada cosa:** la clave privada VAPID y el `PUSH_TOKEN` son secretos del Worker. Apps Script guarda en Propiedades la URL del Worker, el token y las suscripciones de cada celular (`CUBA_PUSH_*`). Nada de esto va a la Sheet ni al repo.
+- **Respaldo:** si a una persona no le llega el push, los avisos de resúmenes y de dólares salen por mail.
 
 ## Mercado Pago (futuro)
 

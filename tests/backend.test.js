@@ -14,6 +14,15 @@ function mov(over) {
 }
 function withPeople() { const b = boot(); b.call('savePersonas', { personas: P }); return b; }
 const J = x => JSON.parse(JSON.stringify(x));
+// Notificaciones push: el Worker de Cloudflare simulado. Cada persona con un celular suscripto.
+function pushOn(b, quienes) {
+  b.log.props.CUBA_PUSH_URL = 'https://cuba-push.test.workers.dev'; b.log.props.CUBA_PUSH_TOKEN = 'PT';
+  b.log.props.CUBA_PUSH_SUBS = JSON.stringify(Object.fromEntries(quienes.map(q => [q, [{ endpoint: 'https://push.test/' + q, keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) } }]])));
+}
+const quien = o => o.subs.map(x => x.endpoint.split('/').pop()).join(',');
+function workerFalso(sent, code) {
+  return { fetch: (u, o) => { const body = JSON.parse(o.payload); sent.push(body); return { getResponseCode: () => (typeof code === 'function' ? code() : code || 200), getContentText: () => JSON.stringify({ ok: true, resultados: body.subs.map(x => ({ endpoint: x.endpoint, status: 201 })) }) }; } };
+}
 function err(fn) { try { fn(); } catch (e) { return e; } assert.fail('tenía que fallar'); }
 const col = (b, name) => b.TABS.Movimientos.indexOf(name);
 
@@ -475,17 +484,17 @@ t('avisos: vence pronto / hoy / vencido, una sola vez por etapa, sin montos al c
   b.call('saveRecurrente', { recurrente: rec('r5', 'Pausado', '2026-11-06', { activo: false }) });
   const sent = { mails: [], push: [] };
   b.ctx.MailApp = { sendEmail: (to, subj, body) => sent.mails.push({ to, subj, body }) };
-  let code = 200;
-  b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push.push({ u, o: JSON.parse(o.payload) }); return { getResponseCode: () => code }; } };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-tomi', m2: 'cuba-pau' }); b.log.props.CUBA_MAILS = 'a@x.com, b@x.com';
+  b.ctx.UrlFetchApp = workerFalso(sent.push);
+  pushOn(b, ['m1', 'm2']); b.log.props.CUBA_MAILS = 'a@x.com, b@x.com';
   const run = day => vm.runInContext('avisarVencimientos("' + day + '")', b.ctx);
   const r = run('2026-11-06');
   assert.strictEqual(r.avisos, 3, 'gas vencido, agua hoy, luz pronto; ni el lejano ni el pausado');
   assert.ok(r.push && r.mail);
-  assert.deepStrictEqual(sent.push.map(x => x.o.topic).sort(), ['cuba-pau', 'cuba-tomi'], 'cada uno en su tema');
-  const m = sent.push[0].o;
-  assert.ok(/Gas venció hace 3 días/.test(m.message) && /Agua vence hoy/.test(m.message) && /Luz vence en 2 días/.test(m.message));
-  assert.ok(!/\d{3}/.test(m.message.replace(/\s/g, '')) && !/\$/.test(m.message), 'al celu no van montos');
+  assert.deepStrictEqual(sent.push.map(quien).sort(), ['m1', 'm2'], 'a los celulares de cada uno');
+  const m = sent.push[0];
+  assert.ok(/Gas venció hace 3 días/.test(m.body) && /Agua vence hoy/.test(m.body) && /Luz vence en 2 días/.test(m.body));
+  assert.ok(!/\d{3}/.test(m.body.replace(/\s/g, '')) && !/\$/.test(m.body), 'al celu no van montos');
+  assert.strictEqual(m.urgency, 'high', 'hay algo vencido');
   assert.ok(sent.mails[0].to === 'a@x.com,b@x.com' && /12\.345,00/.test(sent.mails[0].body), 'el mail sí lleva monto aprox.');
   assert.strictEqual(run('2026-11-06').avisos, 0, 'no repite el mismo día');
   assert.strictEqual(run('2026-11-07').avisos, 1, 'agua pasó de «hoy» a vencida: aviso nuevo; el resto no insiste');
@@ -496,7 +505,7 @@ t('avisos: si ningún canal sale, no se da por avisado y reintenta', () => {
   b.call('saveRecurrente', { recurrente: { id: 'r1', descripcion: 'Luz', monto_estimado_centavos: 100, moneda: 'ARS', dia_mes: 6, categoria: 'luz', pagador_id: 'm1', proximo_vencimiento: '2026-11-06', activo: true } });
   b.ctx.MailApp = { sendEmail() { throw new Error('cuota'); } };
   b.ctx.UrlFetchApp = { fetch: () => ({ getResponseCode: () => 500 }) };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-x' }); b.log.props.CUBA_MAILS = 'a@x.com';
+  pushOn(b, ['m1']); b.log.props.CUBA_MAILS = 'a@x.com';
   const r = vm.runInContext('avisarVencimientos("2026-11-06")', b.ctx);
   assert.strictEqual(r.avisos, 1); assert.ok(!r.push && !r.mail && r.errores.length === 2);
   b.ctx.MailApp = { sendEmail() {} };
@@ -506,11 +515,10 @@ t('avisos: si ningún canal sale, no se da por avisado y reintenta', () => {
 
 t('aviso al otro al anotar un gasto: sin monto, no a uno mismo, no en importaciones ni ediciones, y nunca rompe la carga', () => {
   const b = withPeople(); const push = [];
-  b.ctx.UrlFetchApp = { fetch: (u, o) => { push.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-tomi', m2: 'cuba-pau' });
+  b.ctx.UrlFetchApp = workerFalso(push); pushOn(b, ['m1', 'm2']);
   b.call('addMovimientos', { movimientos: [mov({ id: 'a1', descripcion: 'Super Coto', monto_centavos: 123456, reparto: [['m1', 61728], ['m2', 61728]] })] });
-  assert.strictEqual(push.length, 1); assert.strictEqual(push[0].topic, 'cuba-pau', 'le llega a Pau, no a quien cargó');
-  assert.ok(/Tomi anotó Super Coto/.test(push[0].message) && !/\d{3}/.test(push[0].message), 'sin montos');
+  assert.strictEqual(push.length, 1); assert.strictEqual(quien(push[0]), 'm2', 'le llega a Pau, no a quien cargó');
+  assert.ok(/Tomi anotó Super Coto/.test(push[0].body) && !/\d{3}/.test(push[0].body), 'sin montos');
   b.call('addMovimientos', { movimientos: [mov({ id: 'a2', reemplaza_id: 'a1', descripcion: 'Super Coto' })] });
   assert.strictEqual(push.length, 1, 'editar no avisa');
   const muchos = [1, 2, 3, 4].map(i => mov({ id: 'z' + i }));
@@ -520,7 +528,7 @@ t('aviso al otro al anotar un gasto: sin monto, no a uno mismo, no en importacio
   assert.strictEqual(push.length, 1, 'lotes no avisan');
   b.ctx.UrlFetchApp = { fetch() { throw new Error('sin red'); } };
   assert.strictEqual(b.call('addMovimientos', { movimientos: [mov({ id: 'a9' })] }).agregados, 1, 'si el aviso falla, el gasto se guarda igual');
-  b.log.props.CUBA_NTFY_TOPICS = '';
+  b.log.props.CUBA_PUSH_SUBS = '';
   assert.strictEqual(b.call('addMovimientos', { movimientos: [mov({ id: 'a10' })] }).agregados, 1, 'sin avisos activados no hace nada');
 });
 
@@ -637,16 +645,15 @@ t('resúmenes de tarjeta: registrar es idempotente, las reglas se comparten y av
   assert.strictEqual(rd.resumenes.length, 1);
   assert.ok(rd.comercios === undefined && b.ctx.patron_('COTO Octubre') === 'coto');
   // avisos: sin gracia no avisa; pasada la gracia avisa una sola vez
-  const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1', m2: 'cuba-t2' });
+  const sent = []; b.ctx.UrlFetchApp = workerFalso(sent); pushOn(b, ['m1', 'm2']);
   // sin historia de cuándo sale (la única subida fue tardía) espera 3 días: el banco no lo publica el día del cierre
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-28'), 0, 'todavía no suele estar publicado');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-29'), 1);
-  assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].topic, 'cuba-t1', 'solo a quien sube el resumen');
-  assert.ok(/VISA/.test(sent[0].message) && /Ya debería estar/.test(sent[0].message) && /26 nov/.test(sent[0].message) && !/\d{2}\.\d{3}/.test(sent[0].message), 'sin montos: ' + sent[0].message);
+  assert.strictEqual(sent.length, 1); assert.strictEqual(quien(sent[0]), 'm1', 'solo a quien sube el resumen');
+  assert.ok(/VISA/.test(sent[0].body) && /Ya debería estar/.test(sent[0].body) && /26 nov/.test(sent[0].body) && !/\d{2}\.\d{3}/.test(sent[0].body), 'sin montos: ' + sent[0].body);
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-30'), 0, 'no todos los días');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-12-01'), 1, 'insiste cada 2 días hasta que se sube');
-  assert.ok(/Sigue faltando/.test(sent[1].message) && /Vence alrededor del 9 dic/.test(sent[1].message), sent[1].message);
+  assert.ok(/Sigue faltando/.test(sent[1].body) && /Vence alrededor del 9 dic/.test(sent[1].body), sent[1].body);
   b.call('registrarResumen', Object.assign({}, base, { cierre: '2026-11-26', proximo_cierre: '2026-12-29' }));
   assert.strictEqual(b.ctx.avisarResumenes_('2026-12-03'), 0, 'subido el siguiente, deja de insistir');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-12-20'), 0, 'subido el siguiente, no avisa');
@@ -674,12 +681,11 @@ t('resúmenes: aprende cuánto tarda el banco en publicarlo y no insiste para si
 t('resúmenes: el aviso que ya mandó la versión anterior cuenta (no repite el mismo día)', () => {
   const b = withPeople();
   b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-10-29', vencimiento: '2026-11-11', proximo_cierre: '2026-11-26', creado_por: 'm1' });
-  const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1' });
+  const sent = []; b.ctx.UrlFetchApp = workerFalso(sent); pushOn(b, ['m1']);
   b.log.props.CUBA_AVISADOS = JSON.stringify(['resumen:VISA|m1:2026-11-26', 'rec1|2026-11-20|hoy']);
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-29'), 0, 'ya avisó el 28');
   assert.strictEqual(b.ctx.avisarResumenes_('2026-11-30'), 1);
-  assert.ok(/Sigue faltando/.test(sent[0].message));
+  assert.ok(/Sigue faltando/.test(sent[0].body));
   assert.strictEqual(JSON.parse(b.log.props.CUBA_AVISADOS).length, 2, 'no toca los avisos de vencimientos');
 });
 t('pagar en dólares: guarda solo que hay dólares y recuerda a quien lo subió, sin montos, a ≤3 días y el día del vencimiento', () => {
@@ -688,15 +694,14 @@ t('pagar en dólares: guarda solo que hay dólares y recuerda a quien lo subió,
   b.call('registrarResumen', { tarjeta: 'MASTER', persona_id: 'm2', cierre: '2026-11-26', vencimiento: '2026-12-04', proximo_cierre: '2026-12-30', creado_por: 'm2' });
   const rd = b.call('read'); assert.deepStrictEqual(J(rd.resumenes.map(r => r.paga_usd)), [true, false]);
   assert.ok(!JSON.stringify(b.grids.Resumenes).match(/\d{2}\.\d{3},\d{2}/), 'en la Sheet no hay montos del resumen');
-  const sent = []; b.ctx.UrlFetchApp = { fetch: (u, o) => { sent.push(JSON.parse(o.payload)); return { getResponseCode: () => 200 }; } };
-  b.log.props.CUBA_NTFY_TOPICS = JSON.stringify({ m1: 'cuba-t1', m2: 'cuba-t2' });
+  const sent = []; b.ctx.UrlFetchApp = workerFalso(sent); pushOn(b, ['m1', 'm2']);
   assert.strictEqual(b.ctx.avisarPagosUsd_('2026-11-29'), 0, 'faltan 5 días: todavía no');
   assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-01'), 1, 'faltan 3 días');
-  assert.strictEqual(sent[0].topic, 'cuba-t1', 'solo a quien tiene los dólares');
-  assert.ok(/vie 4 dic/.test(sent[0].message) && /con dólares/.test(sent[0].message) && /DB\.RG 5617/.test(sent[0].message) && !/\d+,\d\d/.test(sent[0].message), sent[0].message);
+  assert.strictEqual(quien(sent[0]), 'm1', 'solo a quien tiene los dólares');
+  assert.ok(/vie 4 dic/.test(sent[0].body) && /con dólares/.test(sent[0].body) && /DB\.RG 5617/.test(sent[0].body) && !/\d+,\d\d/.test(sent[0].body), sent[0].body);
   assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-02'), 0, 'una vez por etapa');
   assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-04'), 1, 'el día del vencimiento');
-  assert.ok(/^Hoy vence la VISA/.test(sent[1].message) && sent[1].priority === 4);
+  assert.ok(/^Hoy vence la VISA/.test(sent[1].body) && sent[1].urgency === 'high');
   assert.strictEqual(b.ctx.avisarPagosUsd_('2026-12-05'), 0, 'vencido: no insiste');
   b.ctx.avisarVencimientos('2026-12-04');
   assert.strictEqual(sent.length, 2, 'el disparador diario no repite');
@@ -708,6 +713,34 @@ t('Resumenes de antes (10 columnas) suma paga_usd sola', () => {
   assert.strictEqual(b.call('registrarResumen', { tarjeta: 'VISA', persona_id: 'm1', cierre: '2026-11-26', vencimiento: '2026-12-04', creado_por: 'm1', paga_usd: 'si' }).ok, true);
   assert.strictEqual(b.grids.Resumenes[0][10], 'paga_usd');
   assert.deepStrictEqual(J(b.call('read').resumenes.map(r => r.paga_usd)), [false, true]);
+});
+t('notificaciones: el celular se suscribe, no se repite, máx. 4 por persona, se prueba y las bajas del servidor se borran', () => {
+  const b = withPeople();
+  assert.strictEqual(b.call('pushConfig').publica, '', 'sin Cloudflare conectado no hay clave');
+  b.log.props.CUBA_PUSH_URL = 'https://cuba-push.test.workers.dev'; b.log.props.CUBA_PUSH_TOKEN = 'PT'; b.log.props.CUBA_PUSH_PUBLICA = 'BPUB';
+  assert.strictEqual(b.call('pushConfig').publica, 'BPUB');
+  const sub = i => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/cel' + i, keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) }, expirationTime: null });
+  assert.strictEqual(b.call('pushSuscribir', { persona_id: 'm1', sub: sub(1) }).celulares, 1);
+  assert.strictEqual(b.call('pushSuscribir', { persona_id: 'm1', sub: sub(1) }).celulares, 1, 'el mismo celular no se duplica');
+  [2, 3, 4, 5].forEach(i => b.call('pushSuscribir', { persona_id: 'm1', sub: sub(i) }));
+  assert.deepStrictEqual(JSON.parse(b.log.props.CUBA_PUSH_SUBS).m1.map(x => x.endpoint.slice(-4)), ['cel2', 'cel3', 'cel4', 'cel5'], 'quedan los 4 más nuevos');
+  b.call('pushSuscribir', { persona_id: 'm2', sub: sub(5) });
+  assert.strictEqual(JSON.parse(b.log.props.CUBA_PUSH_SUBS).m1.length, 3, 'un celular es de una sola persona');
+  assert.ok(!/expirationTime/.test(b.log.props.CUBA_PUSH_SUBS), 'solo se guarda lo necesario');
+  assert.strictEqual(err(() => b.call('pushSuscribir', { persona_id: 'm1', sub: { endpoint: 'http://inseguro', keys: sub(1).keys } })).code, 'pedido_invalido');
+  assert.strictEqual(err(() => b.call('pushSuscribir', { persona_id: 'zz', sub: sub(9) })).code, 'pedido_invalido');
+  const sent = []; let estado = 201;
+  b.ctx.UrlFetchApp = { fetch: (u, o) => { const body = JSON.parse(o.payload); sent.push({ u, o, body });
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ resultados: body.subs.map((x, i) => ({ endpoint: x.endpoint, status: i === 0 ? 410 : estado })) }) }; } };
+  const r = b.call('pushProbar', { persona_id: 'm1' });
+  assert.strictEqual(r.enviado, true);
+  assert.strictEqual(sent[0].u, 'https://cuba-push.test.workers.dev/send'); assert.strictEqual(sent[0].o.headers.Authorization, 'Bearer PT');
+  assert.strictEqual(JSON.parse(b.log.props.CUBA_PUSH_SUBS).m1.length, 2, 'el 410 (celular que ya no existe) se borró');
+  estado = 410; b.call('pushProbar', { persona_id: 'm1' }); b.call('pushProbar', { persona_id: 'm1' });
+  assert.deepStrictEqual(J(b.call('pushProbar', { persona_id: 'm1' })), { ok: true, enviado: false, motivo: 'sin celular con notificaciones' });
+  b.call('pushBaja', { endpoint: sub(5).endpoint });
+  assert.strictEqual(JSON.parse(b.log.props.CUBA_PUSH_SUBS).m2.length, 0);
+  assert.ok(!/PT|BPUB/.test(JSON.stringify(b.grids)), 'nada de esto va a la Sheet');
 });
 console.log(n + ' pruebas del backend');
 

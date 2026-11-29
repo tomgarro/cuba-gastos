@@ -713,12 +713,66 @@ function viewAjustes() {
     return '<div class="row" style="margin-bottom:8px">' + avatar(m.id) + '<input data-in="rename" data-id="' + esc(m.id) + '" value="' + esc(m.name) + '" maxlength="30"></div>';
   }).join('') + (members().length < 8 ? '<div class="row" style="margin-top:6px"><input data-in="newmember" placeholder="Agregar otra persona" maxlength="30"><button class="btn sm" data-act="addmember">Agregar</button></div>' : '') +
     '<label class="f">Yo soy</label><select data-in="me">' + members().map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === S.meId ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('') + '</select></div>';
-  h += viewSueldo() + viewRecs() + viewSuscripciones() + viewEventos() + viewResumen() + viewCategorias();
+  h += viewSueldo() + viewNotif() + viewRecs() + viewSuscripciones() + viewEventos() + viewResumen() + viewCategorias();
   h += '<div class="card"><h3>Traer de Splitwise</h3><p class="mut" style="margin:0 0 10px;font-size:14px">En Splitwise (web): grupo → <b>Exportar como hoja de cálculo</b>. Subí el archivo .csv o pegá su contenido acá. Los saldos finales tienen que coincidir con los de Splitwise.</p>' +
     '<input type="file" id="file" accept=".csv,text/csv,text/plain" style="margin-bottom:8px"><textarea id="paste" data-in="paste" placeholder="…o pegá el CSV acá"></textarea><button class="btn full" style="margin-top:8px" data-act="impprev">Revisar importación</button>' + (S.imp ? impHtml() : '') + lotesHtml() + '</div>';
   h += '<div class="card"><h3>Exportar</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Tu historial completo en CSV (mismo formato que Splitwise).</p><button class="btn ghost full" data-act="export">Generar CSV</button>' + (S.exportText ? '<textarea readonly id="exp">' + esc(S.exportText) + '</textarea><button class="btn sm full" style="margin-top:8px" data-act="copyexp">Copiar</button>' : '') + '</div>';
   h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v__VERSION__</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
   return foldCards(h);
+}
+// ---------------- notificaciones push (Web Push; las manda Apps Script a través del Worker de Cloudflare) ----------------
+var LSPUSH = 'cuba:push:';
+function b64uBytes(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); var b = atob(s + '='.repeat((4 - s.length % 4) % 4)), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+var Push = {
+  pub: null, estado: '', cargando: false,
+  soporta: function () { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; },
+  iosSinInstalar: function () { return /iphone|ipad|ipod/i.test(navigator.userAgent) && !(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)); },
+  sub: function () { return navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }).catch(function () { return null; }); },   // sin service worker (p. ej. abierta como archivo) = sin suscripción
+  revisar: function () {   // en qué estado están las notificaciones en este celular
+    var self = this; if (S.mode !== 'sheets' || self.cargando) return;
+    if (!self.soporta()) { self.estado = self.iosSinInstalar() ? 'ios' : 'nosoporta'; render(); return; }
+    if (Notification.permission === 'denied') { self.estado = 'bloqueadas'; render(); return; }
+    self.cargando = true;
+    Promise.all([self.pub !== null ? self.pub : Store.call('pushConfig').then(function (d) { return d.publica || ''; }), self.sub()]).then(function (x) {
+      self.pub = x[0]; self.estado = !x[0] ? 'sinconfig' : x[1] && Notification.permission === 'granted' ? 'ok' : 'off';
+    }).catch(function () { self.estado = 'error'; }).then(function () { self.cargando = false; render(); });
+  },
+  activar: function () {   // pide permiso (tiene que ser con un toque), se suscribe con la clave del Worker y avisa a la Sheet
+    var self = this;
+    return Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') { self.estado = p === 'denied' ? 'bloqueadas' : 'off'; var er = new Error('permiso'); er.userMessage = p === 'denied' ? 'Las bloqueaste: habilitalas en los ajustes del navegador.' : 'Sin permiso, Cuba no puede avisarte.'; throw er; }
+      return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (v) { return v ? v.unsubscribe() : null; })   // si la clave cambió, la suscripción vieja no sirve
+        .then(function () { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(self.pub) }); });
+    }).then(function (sub) { return Store.call('pushSuscribir', { persona_id: S.meId, sub: sub.toJSON() }); })
+      .then(function () { self.estado = 'ok'; try { localStorage.setItem(LSPUSH + S.meId, today()); } catch (e) {} });
+  },
+  desactivar: function () {
+    var self = this;
+    return self.sub().then(function (s) { if (!s) return; var e = s.endpoint; return s.unsubscribe().then(function () { return Store.call('pushBaja', { endpoint: e }); }); })
+      .then(function () { self.estado = 'off'; });
+  },
+  sync: function () {   // una vez por día vuelve a mandar la suscripción (el navegador a veces la renueva)
+    try {
+      if (S.mode !== 'sheets' || !S.meId || !Push.soporta() || Notification.permission !== 'granted' || localStorage.getItem(LSPUSH + S.meId) === today()) return;
+      Push.sub().then(function (s) { if (s) return Store.call('pushSuscribir', { persona_id: S.meId, sub: s.toJSON() }).then(function () { localStorage.setItem(LSPUSH + S.meId, today()); }); }).catch(function () {});
+    } catch (e) {}
+  }
+};
+function viewNotif() {
+  if (S.mode !== 'sheets' || !S.meId) return '';
+  if (!Push.estado && !Push.cargando) setTimeout(function () { Push.revisar(); }, 0);
+  var e = Push.estado, h = '<div class="card">' + mc('phone') + '<h3>Notificaciones</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Cuba te avisa en este celular: vencimientos, resúmenes que faltan, cuándo pagar los dólares con dólares y lo que anota la otra persona. Nunca con montos.</p>';
+  if (Push.cargando || !e) h += '<p class="mut" style="font-size:14px">Revisando…</p>';
+  else if (e === 'ok') h += '<div class="stat"><span>En este celular</span><b>Activadas ✓</b></div><div class="row" style="gap:8px;margin-top:8px"><button class="btn sm acc" data-act="pushprobar">Probar</button><button class="btn sm ghost" data-act="pushoff">Desactivar</button></div>';
+  else if (e === 'off') h += '<button class="btn acc full" data-act="pushon">Activar notificaciones</button>';
+  else if (e === 'ios') h += '<div class="preview" style="font-size:14px">En iPhone funcionan con Cuba instalada: en Safari tocá <b>Compartir → Agregar a inicio</b> y abrí Cuba desde ese ícono. Ahí aparece el botón para activarlas.</div>';
+  else if (e === 'bloqueadas') h += '<div class="preview" style="font-size:14px">Las bloqueaste para Cuba. Habilitalas en los ajustes del navegador (o del celular) y volvé a esta pantalla.</div><button class="btn sm ghost" style="margin-top:8px" data-act="pushrev">Ya las habilité</button>';
+  else if (e === 'sinconfig') h += '<div class="preview" style="font-size:14px">Falta conectar el envío: en la Sheet, menú <b>🐕 Cuba → Conectar notificaciones (Cloudflare)</b>.</div><button class="btn sm ghost" style="margin-top:8px" data-act="pushrev">Ya lo conecté</button>';
+  else if (e === 'nosoporta') h += '<div class="preview" style="font-size:14px">Este navegador no permite notificaciones. Probá con Chrome en Android o con Cuba instalada en el iPhone.</div>';
+  else h += '<div class="preview neg" style="font-size:14px">No pude revisarlas (¿sin conexión?).</div><button class="btn sm ghost" style="margin-top:8px" data-act="pushrev">Reintentar</button>';
+  return h + '</div>';
 }
 function pctLine(date) {
   var ids = activeMembers().map(function (m) { return m.id; }), w = C.salaryWeights(S.sueldos, ids, date);
@@ -1612,6 +1666,10 @@ var A = {
   },
   rsir: function () { S.tab = 'ajustes'; S.fold['Resumen de tarjeta'] = true; render(); },
   rsclear: function () { S.rs = null; S.rsMsg = ''; render(); },
+  pushon: function (el) { el.disabled = true; Push.activar().then(function () { toast('Listo: Cuba te avisa en este celular 🐕'); Store.call('pushProbar', { persona_id: S.meId }).catch(function () {}); }, function (e) { toast((e && e.userMessage) || 'No pude activarlas: ' + ((e && e.message) || 'error')); }).then(render); },
+  pushoff: function () { Push.desactivar().then(function () { toast('Notificaciones apagadas en este celular'); }, fail).then(render); },
+  pushprobar: function (el) { el.disabled = true; Store.call('pushProbar', { persona_id: S.meId }).then(function (r) { toast(r.enviado ? 'Mandé una prueba: tiene que sonar en unos segundos' : 'No salió: ' + r.motivo); }, fail).then(render); },
+  pushrev: function () { Push.pub = null; Push.estado = ''; Push.revisar(); },
   usdok: function (el) { PagoUsd.listo(el.dataset.k); toast('¡Guau! Dólares con dólares: ' + C.fmt(+el.dataset.ahorro || 0, 'ARS', { noDecimals: true }) + ' que no se llevó el banco 🦴'); render(); },
   rstog: function (el) { var x = S.rs && S.rs.items[+el.dataset.i]; if (!x) return; x.comparte = !x.comparte; x.why = x.comparte ? 'lo marcaste compartido' : 'lo marcaste personal'; render(); },
   rsgo: function () {
@@ -2324,6 +2382,7 @@ document.addEventListener('keydown', function (ev) {
 });
 
 try { if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname.indexOf('claude') < 0) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
+setTimeout(function () { Push.sync(); }, 5000);   // renueva la suscripción de notificaciones una vez por día
 render();
 Store.init().then(render).then(function () { Share.pending(); }).catch(function (e) { console.error(e); S.mode = 'local'; Store.loadLocal(); render(); });
 })();

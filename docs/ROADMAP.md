@@ -15,7 +15,7 @@ Orden por dependencia. Marcar a medida que se completa.
 - [x] Importar Splitwise con pantalla de mapeo de nombres
 - [x] Importaciones por lote: deshacer y cambiar moneda del lote
 - [x] Sueldos con fecha y reparto proporcional por defecto (igual, porcentaje o excepción marcada)
-- [ ] Notificaciones por Telegram al subir o saldar un gasto
+- [x] Notificaciones al subir un gasto (ntfy en v0.6; notificaciones de la app vía Cloudflare desde v0.27)
 
 ## Fase 2 · Inteligencia
 - [x] Categorización: memoria de comercios, Gemini Flash-Lite, cola de dudosos
@@ -110,3 +110,8 @@ Orden por dependencia. Marcar a medida que se completa.
 - Arreglo: un consumo con «USD» pegado a la referencia (`in1UZHjTBUSD`) se leía como pesos y la cotización salía 2,5 veces más alta. Ahora se lee en dólares.
 - Arreglo: con varias bases de IVA/IIBB, el recargo se sumaba dos veces (46 % en vez de 23 %) y algunos consumos quedaban sin él. Ahora va por consumo.
 - Hay que republicar el `Code.gs` (suma la columna `paga_usd` a `Resumenes` sola).
+
+## v0.27.0
+- **Notificaciones de la app, sin ntfy.** Cuba avisa con notificaciones propias (Web Push), en Android y en iPhone con la app en la pantalla de inicio. Ajustes → Notificaciones: activar, probar y desactivar en cada celular.
+- Las firma y cifra un Worker de Cloudflare (`push-worker/cuba-push.mjs`, sin dependencias; guía en `push-worker/README.md`). Apps Script guarda las suscripciones en Propiedades, borra solas las que ya no existen y cae al mail si no llega.
+- Menú nuevo en la Sheet: «Conectar notificaciones (Cloudflare)». Se sacó todo lo de ntfy. Hay que republicar el `Code.gs`.

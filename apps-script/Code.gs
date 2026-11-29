@@ -137,12 +137,16 @@ var ACTIONS = {
   aprender: actionAprender_,
   etiquetar: actionEtiquetar_,
   registrarResumen: actionRegistrarResumen_,
-  aprenderResumen: actionAprenderResumen_
+  aprenderResumen: actionAprenderResumen_,
+  pushConfig: actionPushConfig_,
+  pushSuscribir: actionPushSuscribir_,
+  pushBaja: actionPushBaja_,
+  pushProbar: actionPushProbar_
 };
 
 /** Acciones que solo leen o llaman afuera: no toman el candado (Gemini tarda y no debe frenar las cargas). */
-var SIN_CANDADO = { categorizar: true, leerComprobante: true, leerTicket: true, entenderGastos: true, iaTexto: true, entenderPregunta: true, mpReportes: true, read: true, ping: true };   // leer no frena a quien está escribiendo
-var SOLO_LEE = { read: true, ping: true, categorizar: true, leerComprobante: true, leerTicket: true, entenderGastos: true, iaTexto: true, entenderPregunta: true, mpReportes: true };
+var SIN_CANDADO = { pushConfig: true, pushProbar: true, categorizar: true, leerComprobante: true, leerTicket: true, entenderGastos: true, iaTexto: true, entenderPregunta: true, mpReportes: true, read: true, ping: true };   // leer no frena a quien está escribiendo
+var SOLO_LEE = { pushConfig: true, pushProbar: true, read: true, ping: true, categorizar: true, leerComprobante: true, leerTicket: true, entenderGastos: true, iaTexto: true, entenderPregunta: true, mpReportes: true };
 
 /* ------------------------------------------------------------------ */
 /* Acciones                                                            */
@@ -701,6 +705,7 @@ function onOpen() {
     .addItem('Conectar Mercado Pago', 'conectarMercadoPago')
     .addItem('Probar Mercado Pago (qué ve Cuba)', 'probarMercadoPago')
     .addItem('Desconectar Mercado Pago', 'desconectarMercadoPago')
+    .addItem('Conectar notificaciones (Cloudflare)', 'conectarNotificaciones')
     .addItem('Activar avisos de vencimientos', 'activarAvisos')
     .addItem('Probar avisos (qué pasa con cada celu)', 'probarAvisos')
     .addItem('Mandarme un resumen de ejemplo', 'resumenDeEjemplo')
@@ -1136,7 +1141,7 @@ function actionMpReportes_(req) {
     if (r.code === 200 && r.texto) { out.push({ nombre: String(x.f.file_name), creado: String(x.f.date_created || '').slice(0, 19), csv: r.texto }); bytes += r.texto.length; }
     else fallidos++;
   });
-  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.26.0', hasta: hoy };
+  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.27.0', hasta: hoy };
   if (pedido.estado === 'pedido' || pedido.estado === 'en_curso') res.pedido = true;
   if (pedido.estado === 'error') { res.pedido_error = (pedido.codigo || '?') + (pedido.texto ? ' ' + pedido.texto : ''); }
   return res;
@@ -1170,14 +1175,14 @@ function desconectarMercadoPago() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Avisos de vencimientos: mail + notificación nativa en el celu        */
-/* (ntfy: app gratuita, push real en iPhone y Android, sin servidor).   */
-/* El tema de ntfy es un texto al azar guardado solo en Propiedades.    */
+/* Avisos de vencimientos: mail + notificación de la app en el celu     */
+/* (Web Push de la PWA; lo firma y cifra un Worker de Cloudflare,       */
+/* push-worker/). Las suscripciones y el token viven en Propiedades.    */
 /* Al celu NUNCA van montos ni nombres: solo "vence Luz en 2 días".     */
 /* ------------------------------------------------------------------ */
 
-var AVISO = { DIAS: 3, TZ: 'America/Argentina/Buenos_Aires', HORA: 9, NTFY: 'https://ntfy.sh/',
-  TOPIC_PROP: 'CUBA_NTFY_TOPICS', MAILS_PROP: 'CUBA_MAILS', SENT_PROP: 'CUBA_AVISADOS', FN: 'avisarVencimientos' };
+var AVISO = { DIAS: 3, TZ: 'America/Argentina/Buenos_Aires', HORA: 9,
+  MAILS_PROP: 'CUBA_MAILS', SENT_PROP: 'CUBA_AVISADOS', FN: 'avisarVencimientos' };
 
 function dayNum_(iso) {
   var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
@@ -1223,9 +1228,8 @@ function avisarVencimientos(hoy) {
   var corto = list.map(function (a) { return a.descripcion + ' ' + cuandoTxt_(a.dias); }).join(' · ');
   var titulo = '🐕 Cuba: ' + (list.length === 1 ? 'un vencimiento' : list.length + ' vencimientos');
   var prio = list.some(function (a) { return a.dias <= 0; }) ? 4 : 3;
-  var topics = topicsOf_(); 
-  Object.keys(topics).forEach(function (pid) {
-    var r = ntfy_(topics[pid], titulo, corto, prio);
+  conPush_().forEach(function (pid) {
+    var r = avisar_(pid, titulo, corto, prio);
     if (r === true) ok.push = true; else errores.push(r);
   });
   if (mails.length) {
@@ -1245,23 +1249,92 @@ function avisarVencimientos(hoy) {
   return { avisos: list.length, push: ok.push, mail: ok.mail, errores: errores };
 }
 
-function topicsOf_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(AVISO.TOPIC_PROP) || '{}') || {}; } catch (e) { return {}; }
+/* ---- Notificaciones push (Web Push) ---- */
+var PUSH = { URL: 'CUBA_PUSH_URL', TOKEN: 'CUBA_PUSH_TOKEN', PUB: 'CUBA_PUSH_PUBLICA', SUBS: 'CUBA_PUSH_SUBS', MAX: 4 };
+
+/** { persona_id: [{ endpoint, keys: { p256dh, auth } }] }: los celulares que aceptaron avisos. */
+function pushSubs_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(PUSH.SUBS) || '{}') || {}; } catch (e) { return {}; }
+}
+function guardarSubs_(subs) { PropertiesService.getScriptProperties().setProperty(PUSH.SUBS, JSON.stringify(subs)); }
+/** Personas con al menos un celular suscripto. */
+function conPush_() { var s = pushSubs_(); return Object.keys(s).filter(function (k) { return s[k] && s[k].length; }); }
+
+/** Manda una notificación a los celulares de una persona. Devuelve true si llegó a alguno, o el motivo.
+ *  Las suscripciones que el servidor de push da por muertas (404/410) se borran solas. */
+function avisar_(pid, title, message, priority) {
+  var pr = PropertiesService.getScriptProperties(), url = pr.getProperty(PUSH.URL), token = pr.getProperty(PUSH.TOKEN);
+  if (!url || !token) return 'notificaciones sin conectar';
+  var subs = pushSubs_(), lista = subs[pid] || [];
+  if (!lista.length) return 'sin celular con notificaciones';
+  try {
+    var resp = UrlFetchApp.fetch(url.replace(/\/+$/, '') + '/send', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + token },
+      payload: JSON.stringify({ subs: lista, title: title, body: message, url: CUBA.APP_URL, urgency: (priority || 3) >= 4 ? 'high' : 'normal' }) });
+    if (resp.getResponseCode() !== 200) return 'push ' + resp.getResponseCode();
+    var res = (JSON.parse(resp.getContentText()) || {}).resultados || [];
+    var muertos = res.filter(function (r) { return r.status === 404 || r.status === 410; }).map(function (r) { return r.endpoint; });
+    if (muertos.length) { subs[pid] = lista.filter(function (x) { return muertos.indexOf(x.endpoint) < 0; }); guardarSubs_(subs); }
+    return res.some(function (r) { return r.status >= 200 && r.status < 300; }) ? true : 'push: ' + res.map(function (r) { return r.status; }).join(',');
+  } catch (e) { return 'push: ' + e.message; }
 }
 
-/** Manda una notificación nativa por ntfy (JSON: soporta acentos y emojis). Devuelve true o el motivo del fallo. */
-function ntfy_(topic, title, message, priority) {
+function validarSub_(x) {
+  var ok = x && typeof x.endpoint === 'string' && /^https:\/\/[^\s]+$/.test(x.endpoint) && x.endpoint.length < 1000 && x.keys &&
+    /^[A-Za-z0-9_-]{80,100}={0,2}$/.test(String(x.keys.p256dh)) && /^[A-Za-z0-9_-]{16,32}={0,2}$/.test(String(x.keys.auth));
+  if (!ok) fail_('pedido_invalido', 'Suscripción de notificaciones inválida.');
+  return { endpoint: x.endpoint, keys: { p256dh: String(x.keys.p256dh), auth: String(x.keys.auth) } };
+}
+/** Clave pública para que el celular se suscriba ('' si todavía no se conectó Cloudflare). */
+function actionPushConfig_() { return { ok: true, publica: PropertiesService.getScriptProperties().getProperty(PUSH.PUB) || '' }; }
+/** Un celular acepta notificaciones: se guarda (máx. PUSH.MAX por persona; el mismo celular no se repite). */
+function actionPushSuscribir_(req) {
+  var pid = idOf_(req.persona_id, 'persona_id'), sub = validarSub_(req.sub), subs = pushSubs_();
+  if (!readTab_('Personas').some(function (p) { return String(p.id) === pid; })) fail_('pedido_invalido', 'Esa persona no existe.');
+  Object.keys(subs).forEach(function (k) { subs[k] = (subs[k] || []).filter(function (x) { return x.endpoint !== sub.endpoint; }); });   // un celular es de una sola persona
+  subs[pid] = (subs[pid] || []).concat([sub]).slice(-PUSH.MAX);
+  guardarSubs_(subs);
+  return { ok: true, celulares: subs[pid].length };
+}
+function actionPushBaja_(req) {
+  var subs = pushSubs_(), e = String(req.endpoint || '');
+  Object.keys(subs).forEach(function (k) { subs[k] = (subs[k] || []).filter(function (x) { return x.endpoint !== e; }); });
+  guardarSubs_(subs);
+  return { ok: true };
+}
+function actionPushProbar_(req) {
+  var pid = idOf_(req.persona_id, 'persona_id'), r = avisar_(pid, '🐕 Cuba', '¡Guau! Así te llegan los avisos.', 3);
+  return { ok: true, enviado: r === true, motivo: r === true ? '' : r };
+}
+
+/** Menú: conecta el Worker de Cloudflare (URL + PUSH_TOKEN) y verifica que responda. */
+function conectarNotificaciones() {
+  var ui = SpreadsheetApp.getUi(), pr = PropertiesService.getScriptProperties();
+  var a = ui.prompt('Notificaciones (1/2)', 'Dirección del Worker de Cloudflare (algo como https://cuba-push.TU-USUARIO.workers.dev):', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  var url = a.getResponseText().trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(url)) { ui.alert('Esa dirección no parece válida. Copiala tal cual de Cloudflare (empieza con https://).'); return; }
+  var b = ui.prompt('Notificaciones (2/2)', 'Pegá el PUSH_TOKEN (el mismo que cargaste como secreto en el Worker):', ui.ButtonSet.OK_CANCEL);
+  if (b.getSelectedButton() !== ui.Button.OK) return;
+  var token = b.getResponseText().trim(), pub = '';
   try {
-    var resp = UrlFetchApp.fetch(AVISO.NTFY, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ topic: topic, title: title, message: message, tags: ['dog'], click: CUBA.APP_URL, priority: priority || 3 }) });
-    return resp.getResponseCode() === 200 ? true : 'ntfy ' + resp.getResponseCode();
-  } catch (e) { return 'ntfy: ' + e.message; }
+    var r1 = UrlFetchApp.fetch(url + '/publica', { muteHttpExceptions: true });
+    pub = (JSON.parse(r1.getContentText()) || {}).publica || '';
+    var r2 = UrlFetchApp.fetch(url + '/send', { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token }, payload: '{"subs":[]}' });
+    if (!pub) { ui.alert('El Worker responde, pero le falta el secreto VAPID_JWK. Cargalo en Cloudflare y probá de nuevo.'); return; }
+    if (r2.getResponseCode() !== 200) { ui.alert('El Worker no aceptó el token (' + r2.getResponseCode() + '). Revisá que sea el mismo PUSH_TOKEN.'); return; }
+  } catch (e) { ui.alert('No pude hablar con el Worker: ' + e.message); return; }
+  var antes = pr.getProperty(PUSH.PUB);
+  pr.setProperties({ CUBA_PUSH_URL: url, CUBA_PUSH_TOKEN: token, CUBA_PUSH_PUBLICA: pub });
+  if (antes && antes !== pub) pr.deleteProperty(PUSH.SUBS);   // claves nuevas: las suscripciones viejas ya no sirven
+  pr.deleteProperty('CUBA_NTFY_TOPICS');                        // ntfy quedó atrás
+  ui.alert('Notificaciones conectadas ✓', 'Ahora cada uno, en su celular: Cuba → Ajustes → Notificaciones → Activar.\n\nEn iPhone tiene que ser con Cuba agregada a la pantalla de inicio y abierta desde ahí.', ui.ButtonSet.OK);
 }
 
 /** «Tomi anotó Super» al celu del otro. Sin montos. Solo cargas chicas (no importaciones). */
 function avisarMovimientos_(nuevos) {
-  var topics = topicsOf_();
-  if (!Object.keys(topics).length) return;
+  var con = conPush_();
+  if (!con.length) return;
   var personas = {}; readTab_('Personas').forEach(function (p) { personas[p.id] = p; });
   var quien = personas[nuevos[0].creado_por];
   if (!quien) return;
@@ -1269,21 +1342,21 @@ function avisarMovimientos_(nuevos) {
     ? (nuevos[0].tipo === 'pago' ? 'anotó un pago: ' : 'anotó ') + String(nuevos[0].descripcion).slice(0, 60)
     : 'anotó ' + nuevos.length + ' movimientos';
   var estado = { t: new Date().toISOString(), de: quien.nombre, para: {} };
-  Object.keys(topics).forEach(function (pid) {
+  con.forEach(function (pid) {
     if (pid === String(quien.id) || !personas[pid] || String(personas[pid].estado) === 'archivada') return;
-    estado.para[personas[pid].nombre] = ntfy_(topics[pid], '🐕 ' + quien.nombre, quien.nombre + ' ' + que, 3);
+    estado.para[personas[pid].nombre] = avisar_(pid, '🐕 ' + quien.nombre, quien.nombre + ' ' + que, 3);
   });
-  if (!Object.keys(estado.para).length) estado.para = { aviso: 'nadie para avisar: falta el tema de la otra persona (reactivá los avisos)' };
+  if (!Object.keys(estado.para).length) estado.para = { aviso: 'nadie para avisar: la otra persona no activó las notificaciones en su celular' };
   try { PropertiesService.getScriptProperties().setProperty('AVISO_ULTIMO', JSON.stringify(estado)); } catch (e) {}
 }
 
 /** Menú: manda una prueba a cada persona y cuenta qué pasó con el último aviso real. */
 function probarAvisos() {
-  var ui = SpreadsheetApp.getUi(), topics = topicsOf_(), L = [];
+  var ui = SpreadsheetApp.getUi(), con = conPush_(), L = [];
   readTab_('Personas').forEach(function (p) {
     if (String(p.estado) === 'archivada') return;
-    if (!topics[p.id]) { L.push('• ' + p.nombre + ': NO tiene tema de aviso. Corré «Activar avisos de vencimientos» de nuevo.'); return; }
-    var r = ntfy_(topics[p.id], '🐕 Cuba', 'Prueba de aviso para ' + p.nombre + '. ¡Guau!', 3);
+    if (con.indexOf(String(p.id)) < 0) { L.push('• ' + p.nombre + ': no activó las notificaciones. En su celular: Cuba → Ajustes → Notificaciones → Activar.'); return; }
+    var r = avisar_(String(p.id), '🐕 Cuba', 'Prueba de aviso para ' + p.nombre + '. ¡Guau!', 3);
     L.push('• ' + p.nombre + ': ' + (r === true ? 'prueba enviada (tiene que sonar en su celu)' : 'falló: ' + r));
   });
   var u = ''; try { var e = JSON.parse(PropertiesService.getScriptProperties().getProperty('AVISO_ULTIMO') || 'null'); if (e) u = '\n\nÚltimo aviso de un gasto (' + e.t.slice(0, 16).replace('T', ' ') + ' UTC), de ' + e.de + ':\n' + Object.keys(e.para).map(function (k) { return '• ' + k + ': ' + (e.para[k] === true ? 'enviado' : e.para[k]); }).join('\n'); else u = '\n\nTodavía no se envió ningún aviso de un gasto nuevo.'; } catch (x) {}
@@ -1298,26 +1371,19 @@ function activarAvisos() {
   var mails = r.getResponseText().split(',').map(function (x) { return x.trim(); }).filter(function (x) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); });
   if (!mails.length && yo) mails = [yo];
   props.setProperty(AVISO.MAILS_PROP, mails.join(','));
-  var topics = topicsOf_(), lineas = [];
-  readTab_('Personas').forEach(function (p) {
-    if (String(p.estado) === 'archivada') return;
-    if (!topics[p.id]) topics[p.id] = 'cuba-' + newToken_().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
-    lineas.push(p.nombre + ': ' + topics[p.id]);
-  });
-  props.setProperty(AVISO.TOPIC_PROP, JSON.stringify(topics));
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === AVISO.FN || t.getHandlerFunction() === 'resumenMensual') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger(AVISO.FN).timeBased().everyDays(1).atHour(AVISO.HORA).inTimezone(AVISO.TZ).create();
-  var res = enviarPrueba_(topics, mails);
+  var res = enviarPrueba_(mails);
   ui.alert('Avisos activados',
     'Todos los días a las ' + AVISO.HORA + ' revisa los vencimientos.\n\nMail a: ' + mails.join(', ') + (res.mail ? ' ✓ (te mandé uno de prueba)' : ' ✗ ' + res.err) +
-    '\n\nNotificación en el celu: cada uno instala la app gratuita «ntfy», toca "+" y se suscribe a SU tema:\n\n' + lineas.join('\n') +
-    '\n\n(Son temas privados: no los compartas. Al celu nunca van montos.)', ui.ButtonSet.OK);
+    '\n\nNotificación en el celu: ' + (PropertiesService.getScriptProperties().getProperty(PUSH.URL) ? 'cada uno, en Cuba → Ajustes → Notificaciones → Activar.' : 'primero corré «Conectar notificaciones (Cloudflare)».') +
+    '\n\n(Al celu nunca van montos.)', ui.ButtonSet.OK);
 }
 
-function enviarPrueba_(topics, mails) {
+function enviarPrueba_(mails) {
   var res = { mail: false, push: false, err: '' };
   try { MailApp.sendEmail(mails.join(','), '🐕 Cuba: avisos activados', 'Listo, a partir de ahora te aviso cuando se acerque un vencimiento.\n' + CUBA.APP_URL, { name: 'Cuba 🐕' }); res.mail = true; } catch (e) { res.err = e.message; }
-  Object.keys(topics).forEach(function (pid) { if (ntfy_(topics[pid], '🐕 Cuba', 'Avisos activados. ¡Guau!') === true) res.push = true; });
+  conPush_().forEach(function (pid) { if (avisar_(pid, '🐕 Cuba', 'Avisos activados. ¡Guau!') === true) res.push = true; });
   return res;
 }
 
@@ -1580,10 +1646,10 @@ function avisarResumenes_(hoy) {
     var m = /^resumen:(.+):(\d{4}-\d{2}-\d{2})$/.exec(String(s)); if (!m) return;
     var key = m[1] + '|' + m[2]; if (!estado[key]) estado[key] = { n: 1, ult: sumarDias_(m[2], 2) };
   });
-  var avisos = resumenesPendientes_(filas, hoy, estado), topics = topicsOf_(), enviados = 0;
+  var avisos = resumenesPendientes_(filas, hoy, estado), enviados = 0;
   avisos.forEach(function (a) {
     var mensaje = textoAvisoResumen_(a, hoy);
-    var ok = topics[a.persona] ? ntfy_(topics[a.persona], '🐕 Cuba: falta un resumen', mensaje, a.ultimo ? 4 : 3) === true : false;
+    var ok = avisar_(a.persona, '🐕 Cuba: falta un resumen', mensaje, a.ultimo ? 4 : 3) === true;
     if (!ok) {
       var mails = String(props.getProperty(AVISO.MAILS_PROP) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
       if (mails.length) { try { MailApp.sendEmail(mails.join(','), '🐕 Cuba: falta subir un resumen', mensaje + '\n' + CUBA.APP_URL, { name: 'Cuba 🐕' }); ok = true; } catch (e) { ok = false; } }
@@ -1630,10 +1696,10 @@ function textoPagoUsd_(a) {
 function avisarPagosUsd_(hoy) {
   var props = PropertiesService.getScriptProperties(), sent = [];
   try { sent = JSON.parse(props.getProperty(USDPAGO.PROP) || '[]') || []; } catch (e) { sent = []; }
-  var avisos = pagosUsdPendientes_(readTab_('Resumenes'), hoy, sent), topics = topicsOf_(), enviados = 0;
+  var avisos = pagosUsdPendientes_(readTab_('Resumenes'), hoy, sent), enviados = 0;
   avisos.forEach(function (a) {
     var msg = textoPagoUsd_(a), titulo = a.dias === 0 ? '🐕 Cuba: hoy vence la ' + a.tarjeta : '🐕 Cuba: pagá los dólares con dólares';
-    var ok = topics[a.persona] ? ntfy_(topics[a.persona], titulo, msg, a.dias === 0 ? 4 : 3) === true : false;
+    var ok = avisar_(a.persona, titulo, msg, a.dias === 0 ? 4 : 3) === true;
     if (!ok) {
       var mails = String(props.getProperty(AVISO.MAILS_PROP) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
       if (mails.length) { try { MailApp.sendEmail(mails.join(','), titulo, msg + '\n' + CUBA.APP_URL, { name: 'Cuba 🐕' }); ok = true; } catch (e) { ok = false; } }

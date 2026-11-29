@@ -38,7 +38,22 @@ El token vive solo en *Propiedades del script* (`CUBA_TOKEN`). Nunca en la Sheet
 
 ## Avisos de vencimientos (v0.6)
 
-Menú **🐕 Cuba → Activar avisos de vencimientos**: pide los mails, crea un disparador diario (9 h, Buenos Aires), manda un mail de prueba y muestra un tema privado de **ntfy por persona** (app gratuita, notificación nativa en iPhone y Android, sin servidor). Avisa una vez por etapa de cada vencimiento (faltan ≤3 días / vence hoy / vencido). Al celu no van montos; el mail sí lleva el monto aproximado. Si ningún canal sale, reintenta al día siguiente. Los mails y el tema viven en Propiedades del script (`CUBA_MAILS`, `CUBA_NTFY_TOPIC`), nunca en el repo.
+Menú **🐕 Cuba → Activar avisos de vencimientos**: pide los mails, crea un disparador diario (9 h, Buenos Aires) y manda un mail de prueba. Avisa una vez por etapa de cada vencimiento (faltan ≤3 días / vence hoy / vencido). Al celu no van montos; el mail sí lleva el monto aproximado. Si ningún canal sale, reintenta al día siguiente. Los mails viven en Propiedades del script (`CUBA_MAILS`), nunca en el repo.
+
+## Notificaciones en el celu (v0.27)
+
+Son las notificaciones de la propia app (Web Push), sin apps aparte. Las firma y cifra un Worker de Cloudflare (`push-worker/`, guía paso a paso en `push-worker/README.md`).
+
+- **🐕 Cuba → Conectar notificaciones (Cloudflare)**: pide la dirección del Worker y el `PUSH_TOKEN`, verifica que respondan y guarda `CUBA_PUSH_URL`, `CUBA_PUSH_TOKEN` y `CUBA_PUSH_PUBLICA` en Propiedades. Borra lo que quedaba de ntfy.
+- En cada celular: **Ajustes → Notificaciones → Activar**. La suscripción se guarda en `CUBA_PUSH_SUBS` (máx. 4 celulares por persona) y la app la renueva una vez por día. Si el servidor de push dice que un celular ya no existe (404/410), se borra solo.
+- **🐕 Cuba → Probar avisos** manda una prueba a cada persona y dice a quién le falta activarlas.
+
+| Acción | Qué hace |
+|---|---|
+| `pushConfig` | Devuelve la clave pública VAPID (o vacío si no se conectó Cloudflare). |
+| `pushSuscribir` | Guarda la suscripción de un celular para una persona. |
+| `pushBaja` | Borra una suscripción. |
+| `pushProbar` | Manda un aviso de prueba a los celulares de una persona. |
 
 Además, cada vez que alguien anota un gasto o pago (hasta 3 por pedido; no importaciones ni ediciones) el otro recibe «Tomi anotó Super» en su celu, sin monto. Si el aviso falla, el gasto se guarda igual.
 
@@ -67,6 +82,6 @@ Menú **🐕 Cuba → Guardar clave de Gemini**: la clave se escribe en un cuadr
 | `aprenderResumen` | Guarda en `ReglasResumen` si un comercio es compartido o personal (y aprende su categoría si es compartido). |
 | `registrarResumen` | Anota en `Resumenes` que se subió un resumen (idempotente). |
 
-**Pagar los dólares con dólares (v0.26).** Si el resumen tiene consumos en USD, la app muestra cuánto comprar y pagar en dólares y cuánto pagar en pesos (el total menos la percepción `DB.RG 5617`), y lo deja en Inicio hasta «Ya lo pagué». Los montos quedan solo en ese celular; en `Resumenes` se guarda `paga_usd = si`. El disparador diario manda por ntfy a quien lo subió (o por mail) un recordatorio a ≤3 días del vencimiento y otro el mismo día, sin montos. Estado en la propiedad `CUBA_AVISOS_USD`. Si el resumen anterior se pagó en dólares y no aparece la devolución `CR.RG 5617`, avisa para reclamarla.
+**Pagar los dólares con dólares (v0.26).** Si el resumen tiene consumos en USD, la app muestra cuánto comprar y pagar en dólares y cuánto pagar en pesos (el total menos la percepción `DB.RG 5617`), y lo deja en Inicio hasta «Ya lo pagué». Los montos quedan solo en ese celular; en `Resumenes` se guarda `paga_usd = si`. El disparador diario le manda una notificación a quien lo subió (o un mail) un recordatorio a ≤3 días del vencimiento y otro el mismo día, sin montos. Estado en la propiedad `CUBA_AVISOS_USD`. Si el resumen anterior se pagó en dólares y no aparece la devolución `CR.RG 5617`, avisa para reclamarla.
 
-El PDF se lee en el celular (no sale de ahí); a Gemini solo va descripción y monto de lo que Cuba no reconoce. Si el resumen no se sube después del cierre más 2 días, el disparador diario avisa por ntfy a quien lo sube (si no hay ntfy, por mail).
+El PDF se lee en el celular (no sale de ahí); a Gemini solo va descripción y monto de lo que Cuba no reconoce. Si el resumen no se sube cuando el banco suele haberlo publicado, el disparador diario le avisa con una notificación a quien lo sube (si no le llega, por mail).

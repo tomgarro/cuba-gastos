@@ -42,3 +42,21 @@ self.addEventListener('fetch', (e) => {
     caches.match(req).then((hit) => hit || fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {}); return res; }))
   );
 });
+
+// Notificaciones: llegan cifradas desde el Worker de Cloudflare (push-worker/) y se muestran con el ícono de Cuba.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Cuba', {
+    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'es-AR',
+    tag: d.tag || undefined, data: { url: d.url || self.registration.scope }
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    for (const c of cs) if (c.url.indexOf(self.registration.scope) === 0 && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
+});
