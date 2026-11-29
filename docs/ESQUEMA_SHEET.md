@@ -19,7 +19,7 @@ La Sheet contiene datos financieros: compartirla solo con las dos cuentas de la 
 - `reparto_modo`: `sueldo` (por defecto), `igual`, `porcentaje` o `exacto`.
 - `reparto_json`: `[["persona_id", centavos], ...]`; la suma es exactamente `monto_centavos`.
 - `excepcion`: `TRUE` si no usó el reparto por sueldo.
-- `origen`: `manual`, `splitwise`, `telegram`, `mercadopago`, `tarjeta`…
+- `origen`: `manual`, `splitwise`, `mercadopago`, `tarjeta`…
 - `anulado`: `TRUE` marca como borrado. Editar = anular el viejo y agregar uno nuevo con `reemplaza_id`.
 - `nota` en un pago es su concepto (texto libre). `salda_id` (solo pagos, opcional): el `id` del gasto por el que se paga. No cambia las cuentas; solo deja anotado qué pago fue por qué gasto. Si el gasto se edita, el vínculo sigue apuntando al id viejo y la app lo sigue por `reemplaza_id`.
 

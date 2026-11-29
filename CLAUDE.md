@@ -7,7 +7,7 @@ App de gastos compartidos de una pareja (PWA). Respondé en español rioplatense
 - Frontend estático (HTML/JS, PWA) en GitHub Pages. `index.html` se genera con `python3 build.py` desde `src/`: nunca editarlo a mano.
 - Base de datos única: una Google Sheet. Backend: Google Apps Script ligado a esa Sheet (`apps-script/`).
 - IA: Gemini Flash-Lite con plan pago. La clave vive solo en Script Properties: nunca en el frontend, el repo ni la Sheet. A Gemini solo se le manda descripción y monto, nunca sueldos ni nombres.
-- Avisos: notificaciones de la PWA (Web Push) que firma y cifra un Worker de Cloudflare (`push-worker/`); mail como respaldo y mail mensual. Telegram y ntfy, descartados.
+- Avisos: notificaciones de la PWA (Web Push) que firma y cifra un Worker de Cloudflare (`push-worker/`); mail como respaldo y mail mensual. ntfy, descartado.
 - Mercado Pago más adelante. Bancos: solo importar resúmenes, sin scraping ni credenciales.
 
 ## Reglas del dominio (no negociables)

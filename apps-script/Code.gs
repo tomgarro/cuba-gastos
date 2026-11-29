@@ -14,7 +14,7 @@
  *  - Todo con LockService: dos cargas simultáneas no se pisan.
  *
  * Secretos: el token vive solo en Propiedades del script (CUBA_TOKEN). Nunca en la Sheet ni en el repo.
- * Más adelante la clave de Gemini y el token del bot van en el mismo lugar.
+ * La clave de Gemini, el token de Mercado Pago y el de las notificaciones viven en el mismo lugar.
  */
 
 var CUBA = {

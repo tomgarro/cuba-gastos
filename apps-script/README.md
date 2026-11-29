@@ -34,7 +34,7 @@ Para desconectar celulares: **🐕 Cuba → Cambiar token** (los celulares tiene
 | `anularMovimientos` | `ids: [...]` | marca `anulado` |
 | `undoLote` | `lote_id` | anula todo el lote y lo marca `deshecho` |
 
-El token vive solo en *Propiedades del script* (`CUBA_TOKEN`). Nunca en la Sheet ni en el repo. Lo mismo para la clave de Gemini y el token del bot cuando lleguen.
+El token vive solo en *Propiedades del script* (`CUBA_TOKEN`). Nunca en la Sheet ni en el repo. Lo mismo para la clave de Gemini, el token de Mercado Pago y el de las notificaciones.
 
 ## Avisos de vencimientos (v0.6)
 
