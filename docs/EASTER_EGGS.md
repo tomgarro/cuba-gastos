@@ -56,3 +56,7 @@ Para leer cuando quieras. Cada uno: cómo se activa y cómo se apaga.
 ## v0.25 · Cuenta vieja, cola contenta
 - **Se activa:** saldar del todo un gasto que tiene más de 60 días (con un pago vinculado a él): Cuba mueve la cola un rato. Sin aviso extra; sin movimiento con «reducir movimiento».
 - **Se apaga:** borrar la variable `viejoSaldado` y su uso en `A.save` (`src/app.html`).
+
+## v0.28 · El primer olfato
+- **Se activa:** en la compu (versión de escritorio), en Gastos con «Todo» el historial y sin búsqueda ni categoría, bajar hasta el final de la tabla: después del primer movimiento que anotaron, Cuba deja la nota «🐾 Hasta acá llega mi olfato…». Aparece solo si hay 30 movimientos o más a la vista.
+- **Se apaga:** en `tblHtml` (`src/app.html`) dejar `var fin = '';` en lugar de la línea que arma la fila `class="fin"`.

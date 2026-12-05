@@ -118,3 +118,10 @@ Orden por dependencia. Marcar a medida que se completa.
 
 ## v0.27.2
 - El ícono chico de las notificaciones (barra de estado de Android) es la cara de Cuba en vez de un cuadrado: `icons/badge-96.png`, blanca sobre transparente, porque Android usa solo la transparencia.
+
+## v0.28.0
+- **Versión de escritorio.** Desde 1024 px de ancho Cuba deja de ser una columna de celular: barra lateral con las pestañas y los botones de anotar, Inicio en columnas (Cuba y saldos · el mes · movimientos fijos al costado), Gastos como tabla con los filtros y el resumen del filtro a la izquierda, detalle de cada movimiento en un panel a la derecha (se pasa de una fila a otra sin cerrar), Cierre en dos columnas y Ajustes con las secciones en una lista. Las ventanas (nuevo gasto, pagos, preguntas) salen centradas.
+- Atajos en la compu: **N** anotar gasto, **P** agregar pago, **/** buscar, **1–4** pestañas, **Esc** cerrar.
+- En el celu no cambia nada; al achicar la ventana pasa sola a la versión de celu.
+- `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
+- Arreglo de pruebas: `e2e-sheets` usaba una fecha fija de noviembre y fallaba desde que cambió el mes.
