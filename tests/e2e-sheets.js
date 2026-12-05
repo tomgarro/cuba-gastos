@@ -200,7 +200,8 @@ const J = x => JSON.parse(JSON.stringify(x));
   // ---- Categorías con Gemini (falso): memoria → Gemini → dudosos → corrección que se aprende ----
   {
     const pid = sheet.grids.Personas.slice(1).map(r => r[0]);
-    const m = (id, d, c) => ({ id, tipo: 'gasto', fecha: '2026-11-03', descripcion: d, monto_centavos: c, moneda: 'ARS', pagador_id: pid[0],
+    const mesHoy = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 8);   // del mes en curso: Gastos muestra este mes por defecto
+    const m = (id, d, c) => ({ id, tipo: 'gasto', fecha: mesHoy + '01', descripcion: d, monto_centavos: c, moneda: 'ARS', pagador_id: pid[0],
       reparto_modo: 'igual', reparto: [[pid[0], Math.ceil(c / 2)], [pid[1], Math.floor(c / 2)]], categoria: 'otros', nota: '', origen: 'manual', creado_por: pid[0] });
     sheet.call('addMovimientos', { movimientos: [m('cat1', 'Zorbaflix Noviembre', 150000), m('cat2', 'Zorbaflix Octubre', 150000), m('cat3', 'Local Raro Sur', 80000), m('cat4', 'Cosa Incierta', 50000)] });
     sheet.log.props.GEMINI_API_KEY = 'K'.repeat(30);
