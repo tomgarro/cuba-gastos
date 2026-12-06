@@ -80,7 +80,7 @@ La Sheet contiene datos financieros: compartirla solo con las dos cuentas de la 
 - Los cierres que hoy registra la app son pagos («Cierre …») dentro de `Movimientos`; la pestaña `Cierres` queda para el cierre con doble confirmación.
 - `Sueldos` solo se agrega (cada aumento es una fila nueva con su `desde`). Cada persona carga el suyo desde la app; los sueldos viven únicamente en la Sheet (nunca en el repo ni se envían a Gemini).
 - `reparto_modo = sueldo` cuando el reparto es exactamente el proporcional al sueldo vigente a `fecha` entre los que participan. Si había sueldos de todos y no se usó, `excepcion = TRUE` (y `motivo_excepcion` si se escribió uno).
-- `Recurrentes` es configuración y se edita en el lugar. `monto_estimado_centavos` pasa a ser lo último que se pagó de verdad; `proximo_vencimiento` avanza un mes al anotarlo. Lo pagado vive en `Movimientos` con `origen = recurrente`.
+- `Recurrentes` es configuración y se edita en el lugar. `monto_estimado_centavos` pasa a ser lo último que se pagó de verdad; `proximo_vencimiento` avanza solo cuando el vencimiento ya está en `Movimientos`, lo haya cargado quien sea y como sea (conciliación, v0.29: alquiler y expensas por el mes escrito, porque se pagan por adelantado; el resto por fecha). El aviso diario del Apps Script hace la misma cuenta antes de mandar nada. Lo pagado vive en `Movimientos` con `origen = recurrente`.
 
 - `evento_id` (columna 21 de `Movimientos`) se agregó en v0.14: una Sheet anterior se completa sola (el backend escribe el encabezado si la columna está vacía; no toca ningún dato). La pestaña `Eventos` también se crea sola.
 - `salda_id` (columna 22 de `Movimientos`) se agregó en v0.25.0 y se completa sola igual, tanto en hojas de 20 como de 21 columnas.

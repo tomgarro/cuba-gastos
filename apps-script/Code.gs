@@ -1141,7 +1141,7 @@ function actionMpReportes_(req) {
     if (r.code === 200 && r.texto) { out.push({ nombre: String(x.f.file_name), creado: String(x.f.date_created || '').slice(0, 19), csv: r.texto }); bytes += r.texto.length; }
     else fallidos++;
   });
-  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.28.0', hasta: hoy };
+  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.29.0', hasta: hoy };
   if (pedido.estado === 'pedido' || pedido.estado === 'en_curso') res.pedido = true;
   if (pedido.estado === 'error') { res.pedido_error = (pedido.codigo || '?') + (pedido.texto ? ' ' + pedido.texto : ''); }
   return res;
@@ -1189,15 +1189,71 @@ function dayNum_(iso) {
   return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : NaN;
 }
 
-/** Qué hay que avisar hoy. Una vez por etapa (pronto / hoy / vencido) y vencimiento. Pura: no manda nada. */
-function avisosPendientes_(recs, hoy, yaAvisados) {
+/* Conciliación (v0.29, misma lógica que conciliar() de src/avisos.js): un recurrente que ya está anotado en
+   Movimientos, lo haya cargado quien sea y como sea, no avisa. Alquiler y expensas se pagan por adelantado: manda el
+   mes escrito en la descripción («ALQUILER | DICIEMBRE»); el resto, la fecha (hasta 17 días después del vencimiento). */
+var CONC = { ADELANTADO: { alquiler: 1, expensas: 1 },
+  MESES: ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'],
+  ABR: { ene: 0, feb: 1, mar: 2, abr: 3, may: 4, jun: 5, jul: 6, ago: 7, sep: 8, set: 8, setiembre: 8, oct: 9, nov: 10, dic: 11 } };
+function concPlano_(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function concBase_(desc) { return concPlano_(String(desc || '').split('|')[0]).replace(/[^a-z0-9+ ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function concMismo_(a, b) { return !!a && !!b && (a === b || a.indexOf(b + ' ') === 0 || b.indexOf(a + ' ') === 0); }
+function concEtiqueta_(desc) {
+  var p = String(desc || '').split('|'), out = []; if (p.length < 2) return out;
+  p.slice(1).join(' ').split(/[\s&,]+/).forEach(function (w) {
+    var x = concPlano_(w).replace(/[^a-z]/g, ''), m = CONC.MESES.indexOf(x);
+    if (m < 0 && CONC.ABR.hasOwnProperty(x)) m = CONC.ABR[x];
+    if (m >= 0 && out.indexOf(m) < 0) out.push(m);
+  });
+  return out;
+}
+function concIdx_(iso) { return +String(iso).slice(0, 4) * 12 + +String(iso).slice(5, 7) - 1; }
+function concKey_(i) { var m = i % 12 + 1; return Math.floor(i / 12) + '-' + (m < 10 ? '0' : '') + m; }
+function concMes_(iso, day, k) {   // vencimiento del mes de `iso` + k meses (el 31 en un mes de 30 cae el 30)
+  var i = concIdx_(iso) + k, y = Math.floor(i / 12), m = i % 12 + 1, last = new Date(Date.UTC(y, m, 0)).getUTCDate(), d = Math.min(day, last);
+  return y + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d;
+}
+function concEsDel_(r, m, recs) {
+  if (concMismo_(concBase_(m.descripcion), concBase_(r.descripcion))) return true;
+  var cat = String(r.categoria);
+  if (!cat || cat === 'otros' || String(m.categoria) !== cat || !concEtiqueta_(m.descripcion).length) return false;
+  return recs.filter(function (x) { return bool_(x.activo) && String(x.categoria) === cat; }).length <= 1;
+}
+function concPaga_(r, m) {
+  var day = Number(r.dia_mes), et = CONC.ADELANTADO[String(r.categoria)] ? concEtiqueta_(m.descripcion) : [], f = String(m.fecha).slice(0, 10);
+  if (et.length) {
+    var base = concIdx_(f), y = +f.slice(0, 4);
+    return et.map(function (mo) {
+      var best = null; [-1, 0, 1].forEach(function (k) { var i = (y + k) * 12 + mo; if (best === null || Math.abs(i - base) < Math.abs(best - base)) best = i; });
+      return concKey_(day >= 20 ? best - 1 : best);
+    });
+  }
+  var desde = sumarDias_(f, -17), v = concMes_(desde, day, 0);
+  return [(v >= desde ? v : concMes_(desde, day, 1)).slice(0, 7)];
+}
+/** Primer vencimiento sin pagar de un recurrente según Movimientos (fila de la Sheet). Pura. */
+function vencimientoReal_(r, movs, recs) {
+  var next = String(r.proximo_vencimiento).slice(0, 10), day = Number(r.dia_mes);
+  if (!bool_(r.activo) || !isDate_(next) || !(day > 0)) return next;
+  var desde = sumarDias_(next, -70), porMes = {};
+  movs.forEach(function (m) {
+    if (bool_(m.anulado) || String(m.tipo) === 'pago' || String(m.evento_id || '') || String(m.fecha) < desde || !concEsDel_(r, m, recs)) return;
+    concPaga_(r, m).forEach(function (k) { porMes[k] = 1; });
+  });
+  for (var i = 0; i < 24 && porMes[next.slice(0, 7)]; i++) next = concMes_(next, day, 1);
+  return next;
+}
+
+/** Qué hay que avisar hoy. Una vez por etapa (pronto / hoy / vencido) y vencimiento. Lo ya anotado no avisa. Pura: no manda nada. */
+function avisosPendientes_(recs, hoy, yaAvisados, movs) {
   var out = [], h = dayNum_(hoy);
   recs.forEach(function (r) {
     if (!bool_(r.activo)) return;
-    var d = dayNum_(r.proximo_vencimiento) - h;
+    var venc = movs ? vencimientoReal_(r, movs, recs) : String(r.proximo_vencimiento).slice(0, 10);
+    var d = dayNum_(venc) - h;
     if (isNaN(d) || d > AVISO.DIAS) return;
     var etapa = d < 0 ? 'vencido' : d === 0 ? 'hoy' : 'pronto';
-    var key = r.id + '|' + String(r.proximo_vencimiento).slice(0, 10) + '|' + etapa;
+    var key = r.id + '|' + venc + '|' + etapa;
     if (yaAvisados.indexOf(key) >= 0) return;
     out.push({ key: key, id: String(r.id), descripcion: String(r.descripcion), monto: Number(r.monto_estimado_centavos),
       moneda: String(r.moneda), dias: d, etapa: etapa });
@@ -1221,7 +1277,7 @@ function avisarVencimientos(hoy) {
   try { avisarPagosUsd_(hoy); } catch (e) { console.error('pagos en dólares: ' + e.message); }
   var props = PropertiesService.getScriptProperties();
   var sent = []; try { sent = JSON.parse(props.getProperty(AVISO.SENT_PROP) || '[]'); } catch (e) { sent = []; }
-  var list = avisosPendientes_(readTab_('Recurrentes'), hoy, sent);
+  var list = avisosPendientes_(readTab_('Recurrentes'), hoy, sent, readTab_('Movimientos'));
   if (!list.length) return { avisos: 0 };
   var mails = String(props.getProperty(AVISO.MAILS_PROP) || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
   var ok = { push: false, mail: false }, errores = [];

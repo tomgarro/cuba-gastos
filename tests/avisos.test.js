@@ -69,4 +69,56 @@ t('ajuste por índice: sube el monto a pesos enteros y corre la fecha N meses', 
   assert.strictEqual(A.aplicarAjuste(rec, -60, S.addMonth), null);
   assert.strictEqual(A.aplicarAjuste(Object.assign({}, rec, { adjNext: '2027-01-31' }), 5, S.addMonth).adjNext, '2027-04-30', 'fin de mes no se desfasa');
 });
+
+// ---------- conciliación de recurrentes (v0.29) ----------
+const rec = (o) => Object.assign({ id: 'rA', desc: 'Alquiler', cents: 50000000, cur: 'ARS', day: 5, cat: 'alquiler', next: '2026-12-05', active: true }, o || {});
+const rExp = rec({ id: 'rE', desc: 'Expensas', cat: 'expensas', cents: 9000000 });
+t('conciliar: el alquiler ya cargado (por quien sea) corre el vencimiento; las expensas sin cargar siguen', () => {
+  const e = [g('ALQUILER | NOVIEMBRE', '2026-11-07', 50000000, 'alquiler'), g('EXPENSAS | NOVIEMBRE', '2026-11-09', 9000000, 'expensas'),
+    g('Depósito, Inmobiliaria & Informe', '2026-11-09', 90000000, 'alquiler'),
+    g('ALQUILER | NOVIEMBRE', '2026-12-04', 50000000, 'alquiler', { del: true }), g('ALQUILER | DICIEMBRE', '2026-12-04', 52000000, 'alquiler')];
+  const c = A.conciliar(rec(), e, [rec(), rExp]);
+  assert.strictEqual(c.next, '2027-01-05'); assert.strictEqual(c.pagos[0].e.cents, 52000000);
+  assert.strictEqual(A.conciliar(rExp, e, [rec(), rExp]).next, '2026-12-05', 'expensas de diciembre: falta');
+});
+t('conciliar: pagado a fin de mes (adelantado), varios meses juntos y el mes escrito manda sobre la fecha', () => {
+  assert.strictEqual(A.conciliar(rec(), [g('ALQUILER | DICIEMBRE', '2026-11-28', 1, 'alquiler')]).next, '2027-01-05');
+  assert.strictEqual(A.conciliar(rec(), [g('ALQUILER | DICIEMBRE & ENERO', '2026-11-30', 1, 'alquiler')]).next, '2027-02-05');
+  assert.strictEqual(A.conciliar(rec(), [g('ALQUILER | NOVIEMBRE', '2026-12-03', 1, 'alquiler')]).next, '2026-12-05', 'el de noviembre pagado tarde no tapa diciembre');
+  assert.strictEqual(A.conciliar(rec({ next: '2026-12-25', day: 25 }), [g('ALQUILER | ENERO', '2026-12-24', 1, 'alquiler')]).next, '2027-01-25', 'vence el 25: «ENERO» paga el del 25/12');
+  assert.strictEqual(A.conciliar(rec({ next: '2027-01-05' }), [g('ALQUILER | ENERO', '2027-01-02', 1, 'alquiler')]).next, '2027-02-05', 'cruza el año');
+});
+t('conciliar: servicios sin mes van por fecha, por nombre o categoría única; pausados y pagos no cuentan', () => {
+  const luz = rec({ id: 'rL', desc: 'Luz', cat: 'luz', day: 15, next: '2026-12-15' });
+  assert.strictEqual(A.conciliar(luz, [g('LUZ | NOVIEMBRE', '2026-12-10', 1, 'luz')], [luz]).next, '2027-01-15', '5 días antes del vencimiento');
+  assert.strictEqual(A.conciliar(luz, [g('LUZ | NOVIEMBRE', '2026-11-20', 1, 'luz')], [luz]).next, '2026-12-15', 'el del mes anterior (pagado 5 días tarde) no cuenta');
+  assert.strictEqual(A.conciliar(luz, [g('Luz', '2026-12-30', 1, 'luz')], [luz]).next, '2027-01-15', 'pagado 15 días tarde sigue siendo de diciembre');
+  assert.strictEqual(A.conciliar(luz, [g('EDENOR | DICIEMBRE', '2026-12-14', 1, 'luz')], [luz]).next, '2027-01-15', 'otro nombre, misma categoría con mes');
+  assert.strictEqual(A.conciliar(luz, [g('Pago Edenor', '2026-12-14', 1, 'luz')], [luz]).next, '2026-12-15', 'sin mes y con otro nombre: no se adivina');
+  const hbo = rec({ id: 'h', desc: 'HBO', cat: 'streaming', day: 15, next: '2026-12-15' }), spo = rec({ id: 's', desc: 'Spotify', cat: 'streaming', day: 15, next: '2026-12-15' });
+  assert.strictEqual(A.conciliar(hbo, [g('SPOTIFY | DICIEMBRE', '2026-12-14', 1, 'streaming')], [hbo, spo]).next, '2026-12-15', 'dos de streaming: solo por nombre');
+  assert.strictEqual(A.conciliar(hbo, [g('HBO MAX | DICIEMBRE', '2026-12-14', 1, 'streaming')], [hbo, spo]).next, '2027-01-15');
+  assert.strictEqual(A.conciliar(rec({ active: false }), [g('ALQUILER | DICIEMBRE', '2026-12-01', 1, 'alquiler')]).next, '2026-12-05');
+  assert.strictEqual(A.conciliar(rec(), [g('ALQUILER | DICIEMBRE', '2026-12-01', 1, 'alquiler', { type: 'payment' })]).next, '2026-12-05');
+  assert.strictEqual(A.conciliar(rec(), [g('ALQUILER | DICIEMBRE', '2026-12-01', 1, 'alquiler', { ev: 'v1' })]).next, '2026-12-05', 'lo de un viaje no cuenta');
+});
+t('duplicado: mismo servicio y mes, o mismo vencimiento; un gasto distinto o de otro mes pasa', () => {
+  const e = [g('ALQUILER | DICIEMBRE', '2026-12-04', 1, 'alquiler', { id: 'd1' })];
+  assert.strictEqual(A.duplicado(g('ALQUILER | DICIEMBRE', '2026-11-30', 1, 'alquiler'), e, [rec()]).e.id, 'd1');
+  assert.strictEqual(A.duplicado(g('Alquiler', '2026-12-06', 1, 'alquiler'), e, [rec()]).e.id, 'd1', 'sin mes: el vencimiento de diciembre ya está');
+  assert.strictEqual(A.duplicado(g('ALQUILER | ENERO', '2026-12-28', 1, 'alquiler'), e, [rec()]), null);
+  assert.strictEqual(A.duplicado(g('Super', '2026-12-04', 1, 'super'), e, [rec()]), null);
+  assert.strictEqual(A.duplicado(g('COTO | DICIEMBRE', '2026-12-09', 1, 'super'), [g('COTO | DICIEMBRE', '2026-12-04', 1, 'super')], []), null, 'el súper se repite en el mes');
+  assert.strictEqual(A.duplicado(g('ALQUILER | DICIEMBRE', '2026-12-04', 1, 'alquiler', { id: 'x', replaces: 'd1' }), e, [rec()]), null, 'editar no es duplicar');
+  assert.strictEqual(A.duplicado(g('ALQUILER | DICIEMBRE', '2026-12-04', 1, 'alquiler'), [Object.assign({}, e[0], { del: true })], [rec()]), null, 'lo anulado no cuenta');
+});
+t('probable y descParaVenc: «Anotar» olfatea lo parecido y propone el mes correcto', () => {
+  const luz = rec({ id: 'rL', desc: 'Luz', cat: 'luz', day: 15, next: '2026-12-15' });
+  assert.strictEqual(A.probable(luz, [g('Pago Edenor', '2026-12-12', 1, 'luz', { id: 'p' })]).id, 'p');
+  assert.strictEqual(A.probable(luz, [g('Pago Edenor', '2026-11-14', 1, 'luz')]), null, 'el del mes pasado no');
+  assert.strictEqual(A.probable(rec(), [g('Depósito', '2026-11-09', 1, 'alquiler')]), null);
+  assert.strictEqual(A.descParaVenc(rec()), 'ALQUILER | DICIEMBRE');
+  assert.strictEqual(A.descParaVenc(rec({ desc: 'Expensas', cat: 'expensas', day: 25, next: '2026-12-25' })), 'EXPENSAS | ENERO');
+  assert.strictEqual(A.descParaVenc(luz), 'Luz', 'la luz queda como antes');
+});
 console.log(n + ' pruebas de avisos');

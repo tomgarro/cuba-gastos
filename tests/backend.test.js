@@ -513,6 +513,29 @@ t('avisos: si ningún canal sale, no se da por avisado y reintenta', () => {
   assert.strictEqual(vm.runInContext('avisarVencimientos("2026-11-06")', b.ctx).avisos, 0);
 });
 
+t('avisos: lo que ya está anotado en Movimientos no avisa (alquiler adelantado, luz por fecha); lo anulado sí', () => {
+  const b = withPeople();
+  const rec = (id, d, cat) => ({ id, descripcion: d, monto_estimado_centavos: 100, moneda: 'ARS', dia_mes: 5, categoria: cat, pagador_id: 'm1', proximo_vencimiento: '2026-12-05', activo: true });
+  [['rA', 'Alquiler', 'alquiler'], ['rE', 'Expensas', 'expensas'], ['rL', 'Luz', 'luz']].forEach(x => b.call('saveRecurrente', { recurrente: rec(x[0], x[1], x[2]) }));
+  b.call('addMovimientos', { movimientos: [
+    mov({ id: 'a1', fecha: '2026-12-04', descripcion: 'ALQUILER | NOVIEMBRE', categoria: 'alquiler' }),
+    mov({ id: 'a2', fecha: '2026-11-30', descripcion: 'ALQUILER | DICIEMBRE', categoria: 'alquiler' }),
+    mov({ id: 'e1', fecha: '2026-12-04', descripcion: 'EXPENSAS | DICIEMBRE', categoria: 'expensas' }),
+    mov({ id: 'l1', fecha: '2026-12-03', descripcion: 'LUZ | NOVIEMBRE', categoria: 'luz' })] });
+  b.call('anularMovimientos', { ids: ['e1'] });
+  const sent = []; b.ctx.MailApp = { sendEmail: (to, s, body) => sent.push(body) }; b.log.props.CUBA_MAILS = 'a@x.com';
+  const r = b.ctx.avisarVencimientos('2026-12-05');
+  assert.strictEqual(r.avisos, 1, 'solo las expensas (el pago se anuló)');
+  assert.ok(/Expensas/.test(sent[0]) && !/Alquiler|Luz/.test(sent[0]));
+  // misma respuesta que la app (src/avisos.js)
+  const A = require('../src/avisos.js'), S = require('../src/sheets.js'), C = require('../src/core.js');
+  const movs = vm.runInContext("readTab_('Movimientos')", b.ctx), recs = vm.runInContext("readTab_('Recurrentes')", b.ctx);
+  const entries = C.live(movs.map(m => S.rowToEntry(Object.assign({}, m, { reparto_json: String(m.reparto_json), anulado: String(m.anulado) === 'TRUE' }))));
+  recs.forEach(x => {
+    const fr = S.rowToRec(Object.assign({}, x, { monto_estimado_centavos: Number(x.monto_estimado_centavos), dia_mes: Number(x.dia_mes), activo: String(x.activo) === 'TRUE' }));
+    assert.strictEqual(b.ctx.vencimientoReal_(x, movs, recs), A.conciliar(fr, entries, recs.map(y => ({ active: true, cat: y.categoria }))).next, 'paridad ' + x.descripcion);
+  });
+});
 t('aviso al otro al anotar un gasto: sin monto, no a uno mismo, no en importaciones ni ediciones, y nunca rompe la carga', () => {
   const b = withPeople(); const push = [];
   b.ctx.UrlFetchApp = workerFalso(push); pushOn(b, ['m1', 'm2']);

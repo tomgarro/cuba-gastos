@@ -109,5 +109,101 @@
     return Object.assign({}, rec, { cents: cents, adjNext: nx });
   }
 
-  return { series: series, aumentos: aumentos, faltantes: faltantes, suscripciones: suscripciones, meAlcanza: meAlcanza, ajusteToca: ajusteToca, aplicarAjuste: aplicarAjuste };
+  // ---------- conciliación de recurrentes (v0.29) ----------
+  // Qué vencimiento paga cada gasto, lo haya anotado quien sea y como sea (formulario, voz, «Anotar», resumen).
+  // Así un alquiler ya cargado saca el aviso solo y Cuba frena si alguien lo quiere anotar otra vez.
+  var pad2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  var keyOf = function (i) { return Math.floor(i / 12) + '-' + pad2(i % 12 + 1); };
+  var addDays = function (iso, n) { return new Date(Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); };
+  function addMonthR(iso, day) {
+    var y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
+    var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return y + '-' + pad2(m) + '-' + pad2(Math.min(day || +String(iso).slice(8, 10), last));
+  }
+  function firstDueR(fromIso, day) {
+    var y = +fromIso.slice(0, 4), m = +fromIso.slice(5, 7), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var cand = y + '-' + pad2(m) + '-' + pad2(Math.min(day, last));
+    return cand >= fromIso ? cand : addMonthR(cand, day);
+  }
+  function baseNombre(desc) {
+    return String(desc || '').split('|')[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9+ ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function mismoNombre(a, b) { return !!a && !!b && (a === b || a.indexOf(b + ' ') === 0 || b.indexOf(a + ' ') === 0); }
+  // «ALQUILER | NOVIEMBRE & DICIEMBRE» → [10, 11]. Sin «|» no hay etiqueta.
+  function etiquetaMeses(desc) {
+    var p = String(desc || '').split('|'); if (p.length < 2) return [];
+    var out = [];
+    p.slice(1).join(' ').split(/[\s&,]+/).forEach(function (w) { var m = C.mesDe(w); if (m >= 0 && out.indexOf(m) < 0) out.push(m); });
+    return out;
+  }
+  // ¿Este gasto es de este recurrente? Por nombre («Alquiler» ↔ «ALQUILER | DICIEMBRE»), o por categoría si el gasto
+  // tiene mes y no hay otro recurrente activo de esa categoría (un «Depósito» de alquiler sin mes no cuenta).
+  function esDelRec(rec, e, recs) {
+    if (!rec || !e || e.del || e.ev || e.type === 'payment') return false;
+    if (mismoNombre(baseNombre(e.desc), baseNombre(rec.desc))) return true;
+    if (!rec.cat || rec.cat === 'otros' || e.cat !== rec.cat || !etiquetaMeses(e.desc).length) return false;
+    return (recs || [rec]).filter(function (r) { return r.active && r.cat === rec.cat; }).length <= 1;
+  }
+  // Meses (AAAA-MM) de los vencimientos que paga un gasto. Alquiler y expensas: manda el mes escrito (se pagan por
+  // adelantado). El resto, por fecha: lo pagado hasta 17 días después de un vencimiento es de ese vencimiento.
+  function mesesQuePaga(rec, e) {
+    var et = C.ADELANTADO[rec.cat] ? etiquetaMeses(e.desc) : [];
+    if (et.length) {
+      var base = monthIdx(mk(e.date)), y = +String(e.date).slice(0, 4);
+      return et.map(function (m) {
+        var best = null; [-1, 0, 1].forEach(function (k) { var i = (y + k) * 12 + m; if (best === null || Math.abs(i - base) < Math.abs(best - base)) best = i; });
+        return keyOf(rec.day >= 20 ? best - 1 : best);   // si vence desde el 20, el mes escrito es el que sigue al vencimiento
+      });
+    }
+    return [mk(firstDueR(addDays(e.date, -17), rec.day))];
+  }
+  // → { next: primer vencimiento sin pagar, pagos: [{ venc, e }] } desde rec.next. No guarda nada.
+  function conciliar(rec, entries, recs) {
+    var out = { next: rec && rec.next, pagos: [] };
+    if (!rec || !rec.active || !rec.next || !(rec.day > 0)) return out;
+    var desde = addDays(rec.next, -70), porMes = {};
+    (entries || []).forEach(function (e) {
+      if (!e || !e.date || e.date < desde || !esDelRec(rec, e, recs)) return;
+      mesesQuePaga(rec, e).forEach(function (m) { (porMes[m] = porMes[m] || []).push(e); });
+    });
+    var n = rec.next;
+    for (var i = 0; i < 24 && porMes[mk(n)]; i++) { out.pagos.push({ venc: n, e: porMes[mk(n)][0] }); n = addMonthR(n, rec.day); }
+    out.next = n;
+    return out;
+  }
+  // Para el botón «Anotar»: un gasto parecido cerca del vencimiento que no sea el pago del mes anterior. Puede ser null.
+  function probable(rec, entries) {
+    if (!rec || !rec.next) return null;
+    var prev = keyOf(monthIdx(mk(rec.next)) - 1);
+    return (entries || []).filter(function (e) {
+      if (!e || e.del || e.ev || e.type === 'payment' || !e.date) return false;
+      if (!mismoNombre(baseNombre(e.desc), baseNombre(rec.desc)) && e.cat !== rec.cat) return false;
+      var d = daysBetween(rec.next, e.date);
+      return d >= -35 && d <= 25 && mesesQuePaga(rec, e).indexOf(prev) < 0;
+    }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; })[0] || null;
+  }
+  // ¿Ya está anotado? El mismo servicio del mismo mes («ALQUILER | DICIEMBRE» dos veces) o el mismo vencimiento de un recurrente.
+  // Solo servicios: «COTO | NOVIEMBRE» dos veces en el mes es lo normal.
+  function duplicado(nuevo, entries, recs) {
+    if (!nuevo || nuevo.type === 'payment' || !nuevo.date) return null;
+    var vivos = (entries || []).filter(function (e) { return e && !e.del && !e.ev && e.type !== 'payment' && e.id !== nuevo.id && e.id !== nuevo.replaces && e.date && Math.abs(daysBetween(e.date, nuevo.date)) <= 75; });
+    var d = String(nuevo.desc || '').trim().toUpperCase();
+    if (d.indexOf('|') > 0 && SERIE_CATS[nuevo.cat]) { var igual = vivos.filter(function (e) { return String(e.desc || '').trim().toUpperCase() === d; })[0]; if (igual) return { e: igual }; }
+    var rs = (recs || []).filter(function (r) { return r.active && r.day > 0 && esDelRec(r, nuevo, recs); });
+    for (var i = 0; i < rs.length; i++) {
+      var meses = mesesQuePaga(rs[i], nuevo);
+      var otro = vivos.filter(function (e) { return esDelRec(rs[i], e, recs) && mesesQuePaga(rs[i], e).some(function (x) { return meses.indexOf(x) >= 0; }); })[0];
+      if (otro) return { e: otro, rec: rs[i] };
+    }
+    return null;
+  }
+  // Descripción con el mes que paga un vencimiento: «Alquiler» que vence el 5/12 → «ALQUILER | DICIEMBRE».
+  function descParaVenc(rec) {
+    if (!rec || !C.ADELANTADO[rec.cat] || !rec.next) return rec ? rec.desc : '';
+    var i = monthIdx(mk(rec.next)) + (rec.day >= 20 ? 1 : 0);
+    return String(rec.desc).split('|')[0].trim().toUpperCase() + ' | ' + C.MESES_N[i % 12].toUpperCase();
+  }
+
+  return { series: series, aumentos: aumentos, faltantes: faltantes, suscripciones: suscripciones, meAlcanza: meAlcanza, ajusteToca: ajusteToca, aplicarAjuste: aplicarAjuste,
+    conciliar: conciliar, probable: probable, duplicado: duplicado, esDelRec: esDelRec, mesesQuePaga: mesesQuePaga, descParaVenc: descParaVenc };
 });

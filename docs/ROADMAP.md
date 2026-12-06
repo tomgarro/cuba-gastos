@@ -125,3 +125,10 @@ Orden por dependencia. Marcar a medida que se completa.
 - En el celu no cambia nada; al achicar la ventana pasa sola a la versión de celu.
 - `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
 - Arreglo de pruebas: `e2e-sheets` usaba una fecha fija de noviembre y fallaba desde que cambió el mes.
+
+## v0.29.0
+- **Cuba concilia los recurrentes.** Si el alquiler (o cualquier recurrente) ya está anotado, lo haya cargado quien sea y como sea (formulario, voz, resumen, «Anotar»), el vencimiento se corre solo y no aparece en «Por pagar». El aviso diario (notificación y mail) hace la misma cuenta antes de salir.
+- **Alquiler y expensas van por adelantado.** Lo pagado desde el 20 es del mes que viene y lo de principios de mes, del mes en curso («ALQUILER | DICIEMBRE» aunque se pague el 28/11 o el 4/12). Luz, agua y el resto siguen a mes vencido.
+- **«Anotar» se fija antes.** Si ya está cargado, saca el aviso y no anota nada; si encuentra algo parecido (ej. «Pago Edenor»), pregunta «¿Ya está pago?».
+- **Freno a duplicados.** Un servicio del mismo mes que ya está (ej. un segundo «ALQUILER | DICIEMBRE») muestra quién y cuándo lo anotó y pide «Anotar igual». El súper repetido en el mes no se frena.
+- `Code.gs`: republicarlo para que el aviso diario no avise lo ya pagado.

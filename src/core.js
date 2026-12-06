@@ -353,10 +353,18 @@
     var name = SERV_CATS[serv.cat] || (serv.cat === 'internet' && /^(internet|wifi|fibra)$/.test(serv.word) ? 'INTERNET' : serv.word.toUpperCase());
     if (!meses.length) {
       var d = /^\d{4}-\d{2}-\d{2}/.test(dateISO || '') ? dateISO : new Date().toISOString().slice(0, 10);
-      var mo = +d.slice(5, 7) - 1; if (+d.slice(8, 10) <= 10) mo = (mo + 11) % 12;   // se anota a principios de mes: es del mes anterior
-      meses = [mo];
+      meses = [mesPeriodo(serv.cat, d)];
     }
     return { desc: [name].concat(extra.map(function (e) { return e.toUpperCase(); })).join(' ') + ' | ' + meses.map(function (i) { return MESES_N[i].toUpperCase(); }).join(' & '), cat: serv.cat };
+  }
+  // A qué mes corresponde un pago según cuándo se hizo. Alquiler y expensas se pagan por adelantado: lo que se paga
+  // desde el 20 es del mes que viene y lo de principios de mes es del mes en curso. El resto de los servicios se pagan
+  // vencidos: lo que se anota a principios de mes (hasta el 10) es del mes anterior.
+  var ADELANTADO = { alquiler: 1, expensas: 1 };
+  function mesPeriodo(cat, dateISO) {
+    var mo = +String(dateISO).slice(5, 7) - 1, dd = +String(dateISO).slice(8, 10);
+    if (ADELANTADO[cat]) return dd >= 20 ? (mo + 1) % 12 : mo;
+    return dd <= 10 ? (mo + 11) % 12 : mo;
   }
   function prolija(text, dateISO) { var s = servicioDesc(text, dateISO); return s ? s.desc : tidyDesc(text); }
 
@@ -522,6 +530,6 @@
     splitEqual: splitEqual, splitProportional: splitProportional, computeSplits: computeSplits, salaryAt: salaryAt, salaryWeights: salaryWeights, salarySplit: salarySplit, settlements: settlements,
     live: live, validate: validate, balances: balances, simplify: simplify, monthKey: monthKey,
     monthStats: monthStats, tidyDesc: tidyDesc, servicioDesc: servicioDesc, prolija: prolija, quickParse: quickParse, parseCSV: parseCSV, parseSplitwise: parseSplitwise, guessImportMap: guessImportMap, resolveImport: resolveImport,
-    exportCSV: exportCSV, centsDot: centsDot
+    exportCSV: exportCSV, centsDot: centsDot, ADELANTADO: ADELANTADO, mesPeriodo: mesPeriodo, MESES_N: MESES_N, mesDe: mesDe, plano: plano
   };
 });

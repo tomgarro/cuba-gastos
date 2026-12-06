@@ -62,7 +62,9 @@ const J = x => JSON.parse(JSON.stringify(x));
   };
 
   // --- Aumentos: la luz subió 23 % y se descarta con ✓ ---
-  await gasto('Luz', '10.000', iso(mesAnt)); await gasto('Luz', '12.300', iso(hoy));
+  // con el mes escrito: dos «LUZ | MISMO MES» ahora Cuba los frena como duplicado (v0.29)
+  const MES = d => ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][d.getUTCMonth()];
+  await gasto('Luz ' + MES(mesAnt), '10.000', iso(mesAnt)); await gasto('Luz ' + MES(hoy), '12.300', iso(hoy));
   await A.p.click('.nav [data-v=inicio]'); await A.p.waitForSelector('text=Para revisar');
   assert.ok(/subió 23 %/.test(await A.txt()), await A.txt());
   await A.p.click('[data-act=avok]'); await A.p.waitForFunction(() => !/Para revisar/.test(document.querySelector('#app').innerText));

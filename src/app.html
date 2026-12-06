@@ -296,6 +296,31 @@ function rebuild() {
   S.evAll = all.filter(function (e) { return !!e.ev; });
   S.stl = C.settlements(all);                                        // qué gastos están saldados con pagos vinculados
   if (S.mode === 'sheets') S.closings = CubaSheets.deriveClosings(all);
+  conciliarRecs();
+}
+// Un recurrente ya pagado (lo cargó cualquiera, como sea) corre solo su vencimiento: así no avisa ni se anota dos veces.
+var recEnviado = {};
+function conciliarRecs() {
+  var cambios = [];
+  S.recs = (S.recs || []).map(function (r) {
+    var c = CubaAvisos.conciliar(r, S.entries, S.recs);
+    if (!c.pagos.length || !(c.next > r.next)) return r;
+    var ult = c.pagos[c.pagos.length - 1].e, nr = Object.assign({}, r, { next: c.next });
+    if (ult.cur === r.cur && ult.cents > 0 && CubaAvisos.mesesQuePaga(r, ult).length === 1) nr.cents = ult.cents;   // el último pago es la referencia del próximo
+    cambios.push(nr); return nr;
+  });
+  if (!cambios.length || S.mode !== 'sheets' || S.readOnly) return;
+  setTimeout(function () {
+    cambios.forEach(function (r) {
+      if (recEnviado[r.id] === r.next) return;
+      var cur = S.recs.filter(function (x) { return x.id === r.id; })[0];
+      if (cur && cur.next === r.next) { recEnviado[r.id] = r.next; Store.saveRec(cur); }
+    });
+  }, 0);
+}
+function quienAnoto(e) {
+  var q = e.by || e.paidBy;
+  return esc(e.desc) + ' · ' + C.fmt(e.cents, e.cur, { noDecimals: true }) + ' · ' + (q === S.meId ? 'lo anotaste vos' : 'lo anotó ' + esc(mem(q).name)) + ' el ' + dLabel(e.date);
 }
 var clean = function (o) { return JSON.parse(JSON.stringify(o)); };
 
@@ -1482,7 +1507,8 @@ function renderForm() {
     h += '<label class="f">Categoría</label><div class="cats">' + C.CATS.filter(function (c) { return c.k !== 'pago'; }).map(function (c) { return '<button class="' + (F.cat === c.k ? 'on' : '') + '" data-act="cat" data-v="' + c.k + '">' + c.e + ' ' + esc(c.n) + '</button>'; }).join('') + '</div>';
   }
   h += '<div class="preview" id="preview"></div>';
-  h += '<button class="btn acc full" style="margin-top:14px" data-act="save"' + (S.readOnly ? ' disabled' : '') + '>' + (F.id ? 'Guardar cambios' : 'Guardar') + '</button>';
+  if (F.dup) h += '<div class="preview" style="margin-top:10px;border:1px solid var(--neg)">🐕 <b>Ojo, esto ya está anotado:</b><br>' + F.dup + '<br><span class="mut" style="font-size:13px">Si es otro pago, tocá «Anotar igual».</span></div>';
+  h += '<button class="btn acc full" style="margin-top:14px" data-act="save"' + (S.readOnly ? ' disabled' : '') + '>' + (F.id ? 'Guardar cambios' : F.dup ? 'Anotar igual' : 'Guardar') + '</button>';
   openSheet(h); updatePreview();
 }
 function calcForm() {
@@ -1731,6 +1757,10 @@ var A = {
     if (F.rec) e.src = 'recurrente';
     if (F.ev) e.ev = F.ev;
     var bad = C.validate(e); if (bad) { toast(bad); return; }
+    if (!old && !isPay) {   // ¿ya está anotado? se avisa una vez; si es otro pago, «Anotar igual»
+      var dupKey = e.desc + '@' + e.date, dup = F.dupOk === dupKey ? null : CubaAvisos.duplicado(e, S.entries, S.recs);
+      if (dup) { F.dup = quienAnoto(dup.e); F.dupOk = dupKey; renderForm(); return; }
+    }
     var list = [e];
     if (old && C.monthKey(old.date) !== C.monthKey(e.date)) { e.id = rid(); e.replaces = old.id; var tomb = Object.assign({}, old, { del: true }); list.push(tomb); }
     var btn = document.querySelector('[data-act="save"]'); if (btn) btn.disabled = true;
@@ -2026,7 +2056,32 @@ var A = {
   },
   recpay: function (el) {
     var r = S.recs.filter(function (x) { return x.id === el.dataset.id; })[0]; if (!r || S.readOnly) return;
-    var F = newForm('expense'); F.desc = r.desc; F.amount = String(C.centsDot(r.cents)).replace('.', ','); F.cur = r.cur; F.paidBy = r.paidBy; F.cat = r.cat; F.catAuto = false; F.rec = r.id;
+    var c = CubaAvisos.conciliar(r, S.entries, S.recs);
+    if (c.next > r.next) {   // ya estaba cargado: solo se saca el aviso
+      var pe = c.pagos[c.pagos.length - 1].e;
+      Store.saveRec(Object.assign({}, r, { next: c.next })).then(function () { toast('Ya estaba pago (' + (pe.by === S.meId ? 'lo anotaste vos' : 'lo anotó ' + mem(pe.by || pe.paidBy).name) + '). Saqué el aviso ✓'); render(); }).catch(fail);
+      return;
+    }
+    var p = CubaAvisos.probable(r, S.entries);
+    if (p) {
+      S.recDup = { rec: r.id };
+      openSheet('<div class="sh-head"><h2>¿Ya está pago?</h2><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>' +
+        '<div class="preview">🐕 Olfateé algo parecido ya anotado:<br><b>' + quienAnoto(p) + '</b></div>' +
+        '<p class="mut" style="font-size:14px">Si es este, saco el aviso de <b>' + esc(r.desc) + '</b> (vence el ' + dLabel(r.next) + ') y no anoto nada. Si es otro pago, lo anoto aparte.</p>' +
+        '<button class="btn acc full" data-act="recyapago">Sí, es este: ya está pago</button><button class="btn ghost full" style="margin-top:8px" data-act="recanotar">No, anotarlo</button>');
+      return;
+    }
+    A._recform(r);
+  },
+  recyapago: function () {
+    var r = S.recDup && S.recs.filter(function (x) { return x.id === S.recDup.rec; })[0]; if (!r || S.readOnly) return;
+    Store.saveRec(Object.assign({}, r, { next: CubaSheets.addMonth(r.next, r.day) })).then(function () { S.recDup = null; closeSheet(); toast('Listo: ' + r.desc + ' ya estaba pago. Saqué el aviso ✓'); render(); }).catch(fail);
+  },
+  recanotar: function () {
+    var r = S.recDup && S.recs.filter(function (x) { return x.id === S.recDup.rec; })[0]; S.recDup = null; if (r) A._recform(r);
+  },
+  _recform: function (r) {
+    var F = newForm('expense'); F.desc = CubaAvisos.descParaVenc(r); F.amount = String(C.centsDot(r.cents)).replace('.', ','); F.cur = r.cur; F.paidBy = r.paidBy; F.cat = r.cat; F.catAuto = false; F.rec = r.id;
     S.form = F; renderForm();
   },
   pair: function () {

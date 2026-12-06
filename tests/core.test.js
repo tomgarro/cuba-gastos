@@ -114,6 +114,12 @@ t('servicioDesc: formato Splitwise «SERVICIO | MES», corrige typos y deja lo d
   assert.deepStrictEqual(f('aysa', '2026-01-03'), ['AGUA | DICIEMBRE', 'agua'], 'enero cruza el año');
   assert.deepStrictEqual(f('alquiller oct', '2026-11-06'), ['ALQUILER | OCTUBRE', 'alquiler']);
   assert.strictEqual(f('cena con amigos', '2026-11-06'), null, 'lo que no es servicio no se toca');
+  // alquiler y expensas se pagan por adelantado (v0.29)
+  assert.deepStrictEqual(f('alquiler', '2026-12-04'), ['ALQUILER | DICIEMBRE', 'alquiler'], 'principio de mes: el mes en curso, no el anterior');
+  assert.deepStrictEqual(f('alquiler', '2026-11-28'), ['ALQUILER | DICIEMBRE', 'alquiler'], 'a fin de mes se paga el que viene');
+  assert.deepStrictEqual(f('expensas', '2026-12-31'), ['EXPENSAS | ENERO', 'expensas'], 'cruza el año');
+  assert.deepStrictEqual(f('expensas', '2026-12-12'), ['EXPENSAS | DICIEMBRE', 'expensas']);
+  assert.deepStrictEqual(f('luz', '2026-12-04'), ['LUZ | NOVIEMBRE', 'luz'], 'la luz sigue a mes vencido');
   assert.strictEqual(C.prolija('cena CON amigos', '2026-11-06'), 'Cena con Amigos');
   assert.strictEqual(C.quickParse('edfenor 80000').desc.slice(0, 3), 'LUZ');
 });

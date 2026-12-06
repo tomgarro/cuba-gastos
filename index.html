@@ -603,10 +603,18 @@ kbd{font:600 11px/1 'DM Sans',system-ui,sans-serif;border:1px solid color-mix(in
     var name = SERV_CATS[serv.cat] || (serv.cat === 'internet' && /^(internet|wifi|fibra)$/.test(serv.word) ? 'INTERNET' : serv.word.toUpperCase());
     if (!meses.length) {
       var d = /^\d{4}-\d{2}-\d{2}/.test(dateISO || '') ? dateISO : new Date().toISOString().slice(0, 10);
-      var mo = +d.slice(5, 7) - 1; if (+d.slice(8, 10) <= 10) mo = (mo + 11) % 12;   // se anota a principios de mes: es del mes anterior
-      meses = [mo];
+      meses = [mesPeriodo(serv.cat, d)];
     }
     return { desc: [name].concat(extra.map(function (e) { return e.toUpperCase(); })).join(' ') + ' | ' + meses.map(function (i) { return MESES_N[i].toUpperCase(); }).join(' & '), cat: serv.cat };
+  }
+  // A qué mes corresponde un pago según cuándo se hizo. Alquiler y expensas se pagan por adelantado: lo que se paga
+  // desde el 20 es del mes que viene y lo de principios de mes es del mes en curso. El resto de los servicios se pagan
+  // vencidos: lo que se anota a principios de mes (hasta el 10) es del mes anterior.
+  var ADELANTADO = { alquiler: 1, expensas: 1 };
+  function mesPeriodo(cat, dateISO) {
+    var mo = +String(dateISO).slice(5, 7) - 1, dd = +String(dateISO).slice(8, 10);
+    if (ADELANTADO[cat]) return dd >= 20 ? (mo + 1) % 12 : mo;
+    return dd <= 10 ? (mo + 11) % 12 : mo;
   }
   function prolija(text, dateISO) { var s = servicioDesc(text, dateISO); return s ? s.desc : tidyDesc(text); }
 
@@ -772,7 +780,7 @@ kbd{font:600 11px/1 'DM Sans',system-ui,sans-serif;border:1px solid color-mix(in
     splitEqual: splitEqual, splitProportional: splitProportional, computeSplits: computeSplits, salaryAt: salaryAt, salaryWeights: salaryWeights, salarySplit: salarySplit, settlements: settlements,
     live: live, validate: validate, balances: balances, simplify: simplify, monthKey: monthKey,
     monthStats: monthStats, tidyDesc: tidyDesc, servicioDesc: servicioDesc, prolija: prolija, quickParse: quickParse, parseCSV: parseCSV, parseSplitwise: parseSplitwise, guessImportMap: guessImportMap, resolveImport: resolveImport,
-    exportCSV: exportCSV, centsDot: centsDot
+    exportCSV: exportCSV, centsDot: centsDot, ADELANTADO: ADELANTADO, mesPeriodo: mesPeriodo, MESES_N: MESES_N, mesDe: mesDe, plano: plano
   };
 });
 </script>
@@ -1546,7 +1554,103 @@ kbd{font:600 11px/1 'DM Sans',system-ui,sans-serif;border:1px solid color-mix(in
     return Object.assign({}, rec, { cents: cents, adjNext: nx });
   }
 
-  return { series: series, aumentos: aumentos, faltantes: faltantes, suscripciones: suscripciones, meAlcanza: meAlcanza, ajusteToca: ajusteToca, aplicarAjuste: aplicarAjuste };
+  // ---------- conciliación de recurrentes (v0.29) ----------
+  // Qué vencimiento paga cada gasto, lo haya anotado quien sea y como sea (formulario, voz, «Anotar», resumen).
+  // Así un alquiler ya cargado saca el aviso solo y Cuba frena si alguien lo quiere anotar otra vez.
+  var pad2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  var keyOf = function (i) { return Math.floor(i / 12) + '-' + pad2(i % 12 + 1); };
+  var addDays = function (iso, n) { return new Date(Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); };
+  function addMonthR(iso, day) {
+    var y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
+    var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return y + '-' + pad2(m) + '-' + pad2(Math.min(day || +String(iso).slice(8, 10), last));
+  }
+  function firstDueR(fromIso, day) {
+    var y = +fromIso.slice(0, 4), m = +fromIso.slice(5, 7), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var cand = y + '-' + pad2(m) + '-' + pad2(Math.min(day, last));
+    return cand >= fromIso ? cand : addMonthR(cand, day);
+  }
+  function baseNombre(desc) {
+    return String(desc || '').split('|')[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9+ ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function mismoNombre(a, b) { return !!a && !!b && (a === b || a.indexOf(b + ' ') === 0 || b.indexOf(a + ' ') === 0); }
+  // «ALQUILER | NOVIEMBRE & DICIEMBRE» → [10, 11]. Sin «|» no hay etiqueta.
+  function etiquetaMeses(desc) {
+    var p = String(desc || '').split('|'); if (p.length < 2) return [];
+    var out = [];
+    p.slice(1).join(' ').split(/[\s&,]+/).forEach(function (w) { var m = C.mesDe(w); if (m >= 0 && out.indexOf(m) < 0) out.push(m); });
+    return out;
+  }
+  // ¿Este gasto es de este recurrente? Por nombre («Alquiler» ↔ «ALQUILER | DICIEMBRE»), o por categoría si el gasto
+  // tiene mes y no hay otro recurrente activo de esa categoría (un «Depósito» de alquiler sin mes no cuenta).
+  function esDelRec(rec, e, recs) {
+    if (!rec || !e || e.del || e.ev || e.type === 'payment') return false;
+    if (mismoNombre(baseNombre(e.desc), baseNombre(rec.desc))) return true;
+    if (!rec.cat || rec.cat === 'otros' || e.cat !== rec.cat || !etiquetaMeses(e.desc).length) return false;
+    return (recs || [rec]).filter(function (r) { return r.active && r.cat === rec.cat; }).length <= 1;
+  }
+  // Meses (AAAA-MM) de los vencimientos que paga un gasto. Alquiler y expensas: manda el mes escrito (se pagan por
+  // adelantado). El resto, por fecha: lo pagado hasta 17 días después de un vencimiento es de ese vencimiento.
+  function mesesQuePaga(rec, e) {
+    var et = C.ADELANTADO[rec.cat] ? etiquetaMeses(e.desc) : [];
+    if (et.length) {
+      var base = monthIdx(mk(e.date)), y = +String(e.date).slice(0, 4);
+      return et.map(function (m) {
+        var best = null; [-1, 0, 1].forEach(function (k) { var i = (y + k) * 12 + m; if (best === null || Math.abs(i - base) < Math.abs(best - base)) best = i; });
+        return keyOf(rec.day >= 20 ? best - 1 : best);   // si vence desde el 20, el mes escrito es el que sigue al vencimiento
+      });
+    }
+    return [mk(firstDueR(addDays(e.date, -17), rec.day))];
+  }
+  // → { next: primer vencimiento sin pagar, pagos: [{ venc, e }] } desde rec.next. No guarda nada.
+  function conciliar(rec, entries, recs) {
+    var out = { next: rec && rec.next, pagos: [] };
+    if (!rec || !rec.active || !rec.next || !(rec.day > 0)) return out;
+    var desde = addDays(rec.next, -70), porMes = {};
+    (entries || []).forEach(function (e) {
+      if (!e || !e.date || e.date < desde || !esDelRec(rec, e, recs)) return;
+      mesesQuePaga(rec, e).forEach(function (m) { (porMes[m] = porMes[m] || []).push(e); });
+    });
+    var n = rec.next;
+    for (var i = 0; i < 24 && porMes[mk(n)]; i++) { out.pagos.push({ venc: n, e: porMes[mk(n)][0] }); n = addMonthR(n, rec.day); }
+    out.next = n;
+    return out;
+  }
+  // Para el botón «Anotar»: un gasto parecido cerca del vencimiento que no sea el pago del mes anterior. Puede ser null.
+  function probable(rec, entries) {
+    if (!rec || !rec.next) return null;
+    var prev = keyOf(monthIdx(mk(rec.next)) - 1);
+    return (entries || []).filter(function (e) {
+      if (!e || e.del || e.ev || e.type === 'payment' || !e.date) return false;
+      if (!mismoNombre(baseNombre(e.desc), baseNombre(rec.desc)) && e.cat !== rec.cat) return false;
+      var d = daysBetween(rec.next, e.date);
+      return d >= -35 && d <= 25 && mesesQuePaga(rec, e).indexOf(prev) < 0;
+    }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; })[0] || null;
+  }
+  // ¿Ya está anotado? El mismo servicio del mismo mes («ALQUILER | DICIEMBRE» dos veces) o el mismo vencimiento de un recurrente.
+  // Solo servicios: «COTO | NOVIEMBRE» dos veces en el mes es lo normal.
+  function duplicado(nuevo, entries, recs) {
+    if (!nuevo || nuevo.type === 'payment' || !nuevo.date) return null;
+    var vivos = (entries || []).filter(function (e) { return e && !e.del && !e.ev && e.type !== 'payment' && e.id !== nuevo.id && e.id !== nuevo.replaces && e.date && Math.abs(daysBetween(e.date, nuevo.date)) <= 75; });
+    var d = String(nuevo.desc || '').trim().toUpperCase();
+    if (d.indexOf('|') > 0 && SERIE_CATS[nuevo.cat]) { var igual = vivos.filter(function (e) { return String(e.desc || '').trim().toUpperCase() === d; })[0]; if (igual) return { e: igual }; }
+    var rs = (recs || []).filter(function (r) { return r.active && r.day > 0 && esDelRec(r, nuevo, recs); });
+    for (var i = 0; i < rs.length; i++) {
+      var meses = mesesQuePaga(rs[i], nuevo);
+      var otro = vivos.filter(function (e) { return esDelRec(rs[i], e, recs) && mesesQuePaga(rs[i], e).some(function (x) { return meses.indexOf(x) >= 0; }); })[0];
+      if (otro) return { e: otro, rec: rs[i] };
+    }
+    return null;
+  }
+  // Descripción con el mes que paga un vencimiento: «Alquiler» que vence el 5/12 → «ALQUILER | DICIEMBRE».
+  function descParaVenc(rec) {
+    if (!rec || !C.ADELANTADO[rec.cat] || !rec.next) return rec ? rec.desc : '';
+    var i = monthIdx(mk(rec.next)) + (rec.day >= 20 ? 1 : 0);
+    return String(rec.desc).split('|')[0].trim().toUpperCase() + ' | ' + C.MESES_N[i % 12].toUpperCase();
+  }
+
+  return { series: series, aumentos: aumentos, faltantes: faltantes, suscripciones: suscripciones, meAlcanza: meAlcanza, ajusteToca: ajusteToca, aplicarAjuste: aplicarAjuste,
+    conciliar: conciliar, probable: probable, duplicado: duplicado, esDelRec: esDelRec, mesesQuePaga: mesesQuePaga, descParaVenc: descParaVenc };
 });
 </script>
 <script>(function (root, factory) {
@@ -2237,6 +2341,31 @@ function rebuild() {
   S.evAll = all.filter(function (e) { return !!e.ev; });
   S.stl = C.settlements(all);                                        // qué gastos están saldados con pagos vinculados
   if (S.mode === 'sheets') S.closings = CubaSheets.deriveClosings(all);
+  conciliarRecs();
+}
+// Un recurrente ya pagado (lo cargó cualquiera, como sea) corre solo su vencimiento: así no avisa ni se anota dos veces.
+var recEnviado = {};
+function conciliarRecs() {
+  var cambios = [];
+  S.recs = (S.recs || []).map(function (r) {
+    var c = CubaAvisos.conciliar(r, S.entries, S.recs);
+    if (!c.pagos.length || !(c.next > r.next)) return r;
+    var ult = c.pagos[c.pagos.length - 1].e, nr = Object.assign({}, r, { next: c.next });
+    if (ult.cur === r.cur && ult.cents > 0 && CubaAvisos.mesesQuePaga(r, ult).length === 1) nr.cents = ult.cents;   // el último pago es la referencia del próximo
+    cambios.push(nr); return nr;
+  });
+  if (!cambios.length || S.mode !== 'sheets' || S.readOnly) return;
+  setTimeout(function () {
+    cambios.forEach(function (r) {
+      if (recEnviado[r.id] === r.next) return;
+      var cur = S.recs.filter(function (x) { return x.id === r.id; })[0];
+      if (cur && cur.next === r.next) { recEnviado[r.id] = r.next; Store.saveRec(cur); }
+    });
+  }, 0);
+}
+function quienAnoto(e) {
+  var q = e.by || e.paidBy;
+  return esc(e.desc) + ' · ' + C.fmt(e.cents, e.cur, { noDecimals: true }) + ' · ' + (q === S.meId ? 'lo anotaste vos' : 'lo anotó ' + esc(mem(q).name)) + ' el ' + dLabel(e.date);
 }
 var clean = function (o) { return JSON.parse(JSON.stringify(o)); };
 
@@ -2608,7 +2737,7 @@ function sideHtml() {
     tabs.map(function (t, i) { return '<button class="sn' + (S.tab === t[0] && !S.evId ? ' on' : '') + '" data-act="tab" data-v="' + t[0] + '"><span>' + t[1] + '</span>' + t[2] + '<kbd>' + (i + 1) + '</kbd></button>'; }).join('') +
     '<div class="sep"></div><button class="btn acc full" data-act="' + (per ? 'perfoco' : 'new') + '">+ Anotar gasto<kbd>N</kbd></button>' + (per ? '' : '<button class="btn ghost full" data-act="newpay">💸 Agregar pago<kbd>P</kbd></button>') +
     (live && !per ? '<button class="btn ghost full" data-act="ask">💬 Preguntale a Cuba</button>' : '') +
-    '<button class="me" data-act="tab" data-v="ajustes">' + avatar(S.meId) + '<span class="grow">' + esc(mem(S.meId).name) + '</span><span class="mut">⚙️</span></button><div class="ver">v0.28.0 · atajos: N, P, /, 1–' + tabs.length + '</div></aside>';
+    '<button class="me" data-act="tab" data-v="ajustes">' + avatar(S.meId) + '<span class="grow">' + esc(mem(S.meId).name) + '</span><span class="mut">⚙️</span></button><div class="ver">v0.29.0 · atajos: N, P, /, 1–' + tabs.length + '</div></aside>';
 }
 function deskHead() {
   var t = { inicio: '¡Hola, ' + esc(firstName(S.meId)) + '!', gastos: 'Gastos', cierre: 'Cierre del mes', calculadora: 'Calculadora', personal: 'Personal', ajustes: 'Ajustes' }[S.tab] || '';
@@ -2788,7 +2917,7 @@ function viewAjustes() {
   h += '<div class="card"><h3>Traer de Splitwise</h3><p class="mut" style="margin:0 0 10px;font-size:14px">En Splitwise (web): grupo → <b>Exportar como hoja de cálculo</b>. Subí el archivo .csv o pegá su contenido acá. Los saldos finales tienen que coincidir con los de Splitwise.</p>' +
     '<input type="file" id="file" accept=".csv,text/csv,text/plain" style="margin-bottom:8px"><textarea id="paste" data-in="paste" placeholder="…o pegá el CSV acá"></textarea><button class="btn full" style="margin-top:8px" data-act="impprev">Revisar importación</button>' + (S.imp ? impHtml() : '') + lotesHtml() + '</div>';
   h += '<div class="card"><h3>Exportar</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Tu historial completo en CSV (mismo formato que Splitwise).</p><button class="btn ghost full" data-act="export">Generar CSV</button>' + (S.exportText ? '<textarea readonly id="exp">' + esc(S.exportText) + '</textarea><button class="btn sm full" style="margin-top:8px" data-act="copyexp">Copiar</button>' : '') + '</div>';
-  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.28.0</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
+  h += '<div class="card"><h3>Estado</h3><div class="stat"><span>Datos</span><b>' + (S.mode === 'sheets' ? (S.offline ? 'Sheet (sin conexión)' : 'compartidos en la Sheet ✓') : S.mode === 'db' ? 'compartidos ✓' : 'solo en este navegador') + '</b></div><div class="stat"><span>Movimientos</span><b>' + C.live(S.entries).length + '</b></div><div class="stat"><span>Versión de la app</span><b id="appver">v0.29.0</b></div>'+ (S.mode === 'sheets' ? '<button class="btn ghost sm" style="margin-top:10px" data-act="disconnect">Desconectar este celular</button>' : '<details style="margin-top:10px"><summary class="mut" style="font-size:14px">Conectar con la Sheet</summary><label class="f">Dirección de la app web</label><input data-in="shurl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><label class="f">Token</label><input data-in="shtok" placeholder="el que muestra el menú Cuba" autocomplete="off"><button class="btn sm full" style="margin-top:8px" data-act="connect">Conectar</button></details>') + '</div>';
   return foldCards(h);
 }
 // ---------------- notificaciones push (Web Push; las manda Apps Script a través del Worker de Cloudflare) ----------------
@@ -3423,7 +3552,8 @@ function renderForm() {
     h += '<label class="f">Categoría</label><div class="cats">' + C.CATS.filter(function (c) { return c.k !== 'pago'; }).map(function (c) { return '<button class="' + (F.cat === c.k ? 'on' : '') + '" data-act="cat" data-v="' + c.k + '">' + c.e + ' ' + esc(c.n) + '</button>'; }).join('') + '</div>';
   }
   h += '<div class="preview" id="preview"></div>';
-  h += '<button class="btn acc full" style="margin-top:14px" data-act="save"' + (S.readOnly ? ' disabled' : '') + '>' + (F.id ? 'Guardar cambios' : 'Guardar') + '</button>';
+  if (F.dup) h += '<div class="preview" style="margin-top:10px;border:1px solid var(--neg)">🐕 <b>Ojo, esto ya está anotado:</b><br>' + F.dup + '<br><span class="mut" style="font-size:13px">Si es otro pago, tocá «Anotar igual».</span></div>';
+  h += '<button class="btn acc full" style="margin-top:14px" data-act="save"' + (S.readOnly ? ' disabled' : '') + '>' + (F.id ? 'Guardar cambios' : F.dup ? 'Anotar igual' : 'Guardar') + '</button>';
   openSheet(h); updatePreview();
 }
 function calcForm() {
@@ -3672,6 +3802,10 @@ var A = {
     if (F.rec) e.src = 'recurrente';
     if (F.ev) e.ev = F.ev;
     var bad = C.validate(e); if (bad) { toast(bad); return; }
+    if (!old && !isPay) {   // ¿ya está anotado? se avisa una vez; si es otro pago, «Anotar igual»
+      var dupKey = e.desc + '@' + e.date, dup = F.dupOk === dupKey ? null : CubaAvisos.duplicado(e, S.entries, S.recs);
+      if (dup) { F.dup = quienAnoto(dup.e); F.dupOk = dupKey; renderForm(); return; }
+    }
     var list = [e];
     if (old && C.monthKey(old.date) !== C.monthKey(e.date)) { e.id = rid(); e.replaces = old.id; var tomb = Object.assign({}, old, { del: true }); list.push(tomb); }
     var btn = document.querySelector('[data-act="save"]'); if (btn) btn.disabled = true;
@@ -3967,7 +4101,32 @@ var A = {
   },
   recpay: function (el) {
     var r = S.recs.filter(function (x) { return x.id === el.dataset.id; })[0]; if (!r || S.readOnly) return;
-    var F = newForm('expense'); F.desc = r.desc; F.amount = String(C.centsDot(r.cents)).replace('.', ','); F.cur = r.cur; F.paidBy = r.paidBy; F.cat = r.cat; F.catAuto = false; F.rec = r.id;
+    var c = CubaAvisos.conciliar(r, S.entries, S.recs);
+    if (c.next > r.next) {   // ya estaba cargado: solo se saca el aviso
+      var pe = c.pagos[c.pagos.length - 1].e;
+      Store.saveRec(Object.assign({}, r, { next: c.next })).then(function () { toast('Ya estaba pago (' + (pe.by === S.meId ? 'lo anotaste vos' : 'lo anotó ' + mem(pe.by || pe.paidBy).name) + '). Saqué el aviso ✓'); render(); }).catch(fail);
+      return;
+    }
+    var p = CubaAvisos.probable(r, S.entries);
+    if (p) {
+      S.recDup = { rec: r.id };
+      openSheet('<div class="sh-head"><h2>¿Ya está pago?</h2><button class="x" data-act="close" aria-label="Cerrar">✕</button></div>' +
+        '<div class="preview">🐕 Olfateé algo parecido ya anotado:<br><b>' + quienAnoto(p) + '</b></div>' +
+        '<p class="mut" style="font-size:14px">Si es este, saco el aviso de <b>' + esc(r.desc) + '</b> (vence el ' + dLabel(r.next) + ') y no anoto nada. Si es otro pago, lo anoto aparte.</p>' +
+        '<button class="btn acc full" data-act="recyapago">Sí, es este: ya está pago</button><button class="btn ghost full" style="margin-top:8px" data-act="recanotar">No, anotarlo</button>');
+      return;
+    }
+    A._recform(r);
+  },
+  recyapago: function () {
+    var r = S.recDup && S.recs.filter(function (x) { return x.id === S.recDup.rec; })[0]; if (!r || S.readOnly) return;
+    Store.saveRec(Object.assign({}, r, { next: CubaSheets.addMonth(r.next, r.day) })).then(function () { S.recDup = null; closeSheet(); toast('Listo: ' + r.desc + ' ya estaba pago. Saqué el aviso ✓'); render(); }).catch(fail);
+  },
+  recanotar: function () {
+    var r = S.recDup && S.recs.filter(function (x) { return x.id === S.recDup.rec; })[0]; S.recDup = null; if (r) A._recform(r);
+  },
+  _recform: function (r) {
+    var F = newForm('expense'); F.desc = CubaAvisos.descParaVenc(r); F.amount = String(C.centsDot(r.cents)).replace('.', ','); F.cur = r.cur; F.paidBy = r.paidBy; F.cat = r.cat; F.catAuto = false; F.rec = r.id;
     S.form = F; renderForm();
   },
   pair: function () {
@@ -4212,7 +4371,7 @@ function mpSync(auto) {
     if (r.gastos.length) partes.push(r.gastos.length + (r.gastos.length === 1 ? ' gasto nuevo' : ' gastos nuevos') + ' en Personal');
     if (nuevos.length) partes.push(nuevos.length + ' para revisar');
     if (malos) partes.push('no pude leer ' + malos + (malos === 1 ? ' reporte' : ' reportes'));
-    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.28.0 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
+    M.msg = partes.length ? partes.join(' · ') : (d.reportes || []).length ? 'Todo al día.' : d.pedido ? 'Le pedí el reporte a Mercado Pago: tarda un ratito en estar listo. Cuba lo vuelve a mirar sola.' : d.pedido_error ? 'No pude pedirle el reporte a Mercado Pago (' + d.pedido_error + '). Podés importar el CSV a mano.' : d.fallidos ? 'Vi ' + d.fallidos + (d.fallidos === 1 ? ' reporte' : ' reportes') + ' en Mercado Pago pero no pude bajarlos. Se reintenta solo; mientras tanto podés importar el CSV a mano.' : d.listados ? 'Mercado Pago tiene ' + d.listados + (d.listados === 1 ? ' reporte' : ' reportes') + ', pero ninguno reciente en CSV. Programá uno diario en CSV (o importá uno a mano).' : 'Todavía no hay reportes generados. En Mercado Pago programá un reporte diario en CSV (o importá uno a mano).' + ' [app v0.29.0 · script ' + (d.v ? 'v' + d.v : 'VIEJO: falta publicar el Code.gs nuevo') + (d.codigos ? ' · MP respondió: ' + d.codigos : '') + ']';
     if (d.pedido && !(d.reportes || []).length && (M.reint = (M.reint || 0) + 1) <= 3) setTimeout(function () { mpSync(true); }, 45000); else if (!d.pedido) M.reint = 0;
     var trajo = M.pidio && (d.reportes || []).length && r.gastos.length; if (d.pedido) M.pidio = true; else if ((d.reportes || []).length) M.pidio = false;
     return Per.add(ev).then(function () { if (trajo) { toast('🐕 ¡Guau! Cuba te trajo el reporte en el hocico · ' + M.msg); if (navigator.vibrate) { try { navigator.vibrate([20, 40, 20]); } catch (e) {} } } else if (partes.length || !auto) toast('Mercado Pago: ' + M.msg); });
