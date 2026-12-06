@@ -43,26 +43,26 @@ t('¿me alcanza?: sueldo menos mi parte de lo que va del mes y de lo que vence, 
   const sueldos = [{ id: 's1', persona: 'a', desde: '2026-01-01', cents: 200000000, cur: 'ARS' }, { id: 's2', persona: 'b', desde: '2026-01-01', cents: 100000000, cur: 'ARS' }];
   const entries = [g('Super', '2026-11-03', 3000000, 'super', { sp: [['a', 2000000], ['b', 1000000]] }), g('Super viejo', '2026-10-03', 9000000, 'super'), g('USD', '2026-11-04', 500, 'otros', { cur: 'USD' }),
     g('Viaje', '2026-11-05', 9999999, 'viaje', { ev: 'e', sp: [['a', 9999999]] }), g('Anulado', '2026-11-05', 1000000, 'super', { del: true }), g('Pago', '2026-11-06', 7000000, 'pago', { type: 'payment', sp: [['a', 7000000]] })];
-  const recs = [{ active: true, cur: 'ARS', cents: 77000000, desc: 'Alquiler', next: '2026-11-05' }, { active: true, cur: 'ARS', cents: 3000000, desc: 'Luz', next: '2026-12-05' }, { active: false, cur: 'ARS', cents: 1000000, desc: 'Pausado', next: '2026-11-20' }, { active: true, cur: 'USD', cents: 500, desc: 'Dólares', next: '2026-11-20' }];
+  const recs = [{ active: true, cur: 'ARS', cents: 70000000, desc: 'Alquiler', next: '2026-11-05' }, { active: true, cur: 'ARS', cents: 3000000, desc: 'Luz', next: '2026-12-05' }, { active: false, cur: 'ARS', cents: 1000000, desc: 'Pausado', next: '2026-11-20' }, { active: true, cur: 'USD', cents: 500, desc: 'Dólares', next: '2026-11-20' }];
   const r = A.meAlcanza({ entries, recs, sueldos, me: 'a', ids: ['a', 'b'], today: '2026-11-07' });
-  assert.deepStrictEqual([r.cur, r.sueldo, r.gastado, r.porPagar, r.queda], ['ARS', 200000000, 2000000, 51333333, 200000000 - 2000000 - 51333333]);
+  assert.deepStrictEqual([r.cur, r.sueldo, r.gastado, r.porPagar, r.queda], ['ARS', 200000000, 2000000, 46666667, 200000000 - 2000000 - 46666667]);
   assert.deepStrictEqual(r.items.map(x => x.desc), ['Alquiler']);
   assert.strictEqual(A.meAlcanza({ entries, recs, sueldos: [sueldos[1]], me: 'a', ids: ['a', 'b'], today: '2026-11-07' }), null, 'sin mi sueldo no hay cuenta');
   // sin sueldo del otro: parte iguales para lo que vence
   const r2 = A.meAlcanza({ entries: [], recs, sueldos: [sueldos[0]], me: 'a', ids: ['a', 'b'], today: '2026-11-07' });
-  assert.strictEqual(r2.porPagar, 38500000);
+  assert.strictEqual(r2.porPagar, 35000000);
 });
 
 t('ajuste por índice: sube el monto a pesos enteros y corre la fecha N meses', () => {
-  const rec = { id: 'alq', desc: 'Alquiler', cents: 77000000, active: true, adj: 3, adjNext: '2027-02-01' };
+  const rec = { id: 'alq', desc: 'Alquiler', cents: 70000000, active: true, adj: 3, adjNext: '2027-02-01' };
   assert.strictEqual(A.ajusteToca(rec, '2027-01-31'), false);
   assert.strictEqual(A.ajusteToca(rec, '2027-02-01'), true);
   assert.strictEqual(A.ajusteToca(Object.assign({}, rec, { adj: 0 }), '2027-03-01'), false);
   assert.strictEqual(A.ajusteToca(Object.assign({}, rec, { active: false }), '2027-03-01'), false);
   const n1 = A.aplicarAjuste(rec, 10.5, S.addMonth);
-  assert.deepStrictEqual([n1.cents, n1.adjNext], [85085000, '2027-05-01']);
-  assert.strictEqual(rec.cents, 77000000, 'no toca el original');
-  assert.strictEqual(A.aplicarAjuste(rec, 8, S.addMonth).cents, 83160000);
+  assert.deepStrictEqual([n1.cents, n1.adjNext], [77350000, '2027-05-01']);
+  assert.strictEqual(rec.cents, 70000000, 'no toca el original');
+  assert.strictEqual(A.aplicarAjuste(rec, 8, S.addMonth).cents, 75600000);
   assert.strictEqual(A.aplicarAjuste(Object.assign({}, rec, { cents: 33333333 }), 7.3, S.addMonth).cents % 100, 0, 'siempre pesos enteros');
   assert.strictEqual(A.aplicarAjuste(rec, 'abc', S.addMonth), null);
   assert.strictEqual(A.aplicarAjuste(rec, 500, S.addMonth), null);

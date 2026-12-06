@@ -44,11 +44,11 @@ const masDias = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toI
   // Alquiler, expensas y luz vencen hoy. Pau ya cargó el alquiler a mano (con el mes) y un «Pago Edenor» suelto.
   const hoy = iso(new Date()), dia = +hoy.slice(8, 10), mesAlq = C.MESES_N[C.mesPeriodo('alquiler', hoy)].toUpperCase();
   const rec = (id, d, cat, cents) => ({ id, descripcion: d, monto_estimado_centavos: cents, moneda: 'ARS', dia_mes: dia, categoria: cat, pagador_id: idTomi, proximo_vencimiento: hoy, activo: true });
-  sheet.call('saveRecurrente', { recurrente: rec('rAlq', 'Alquiler', 'alquiler', 77000000) });
-  sheet.call('saveRecurrente', { recurrente: rec('rExp', 'Expensas', 'expensas', 12300000) });
+  sheet.call('saveRecurrente', { recurrente: rec('rAlq', 'Alquiler', 'alquiler', 50000000) });
+  sheet.call('saveRecurrente', { recurrente: rec('rExp', 'Expensas', 'expensas', 9000000) });
   sheet.call('saveRecurrente', { recurrente: rec('rLuz', 'Luz', 'luz', 3000000) });
   const mov = (id, d, cat, cents, fecha) => ({ id, tipo: 'gasto', fecha, descripcion: d, monto_centavos: cents, moneda: 'ARS', pagador_id: idPau, reparto_modo: 'igual', reparto: [[idTomi, cents / 2], [idPau, cents / 2]], categoria: cat, nota: '', origen: 'manual', creado_por: idPau });
-  sheet.call('addMovimientos', { movimientos: [mov('mAlq', 'ALQUILER | ' + mesAlq, 'alquiler', 78000000, masDias(hoy, -2)), mov('mLuz', 'Pago Edenor', 'luz', 3100000, masDias(hoy, -3))] });
+  sheet.call('addMovimientos', { movimientos: [mov('mAlq', 'ALQUILER | ' + mesAlq, 'alquiler', 52000000, masDias(hoy, -2)), mov('mLuz', 'Pago Edenor', 'luz', 3100000, masDias(hoy, -3))] });
 
   // El aviso diario del Apps Script ya no avisa el alquiler (está anotado) pero sí expensas y luz.
   const enviados = [];
@@ -65,7 +65,7 @@ const masDias = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toI
   await sinPend(A.p); await A.p.waitForTimeout(300); await sinPend(A.p);
   const alq = sheet.grids.Recurrentes.filter(r => r[0] === 'rAlq')[0];
   assert.ok(alq[7] > hoy, 'el próximo vencimiento del alquiler pasa al mes que viene: ' + alq[7]);
-  assert.strictEqual(alq[2], 78000000, 'lo que pagó Pau es la referencia del próximo');
+  assert.strictEqual(alq[2], 52000000, 'lo que pagó Pau es la referencia del próximo');
 
   // «Anotar» las expensas: propone «EXPENSAS | MES» con el mes adelantado y lo saca de la lista.
   const nMov = sheet.grids.Movimientos.length;
@@ -87,7 +87,7 @@ const masDias = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toI
   assert.ok(sheet.grids.Recurrentes.filter(r => r[0] === 'rLuz')[0][7] > hoy);
 
   // Duplicado: cargar el alquiler a mano otra vez frena con el aviso; «Anotar igual» lo deja pasar.
-  await A.p.click('.fab'); await A.p.fill('#fdesc', 'alquiler'); await A.p.fill('[data-in=amount]', '780.000');
+  await A.p.click('.fab'); await A.p.fill('#fdesc', 'alquiler'); await A.p.fill('[data-in=amount]', '520.000');
   await A.p.click('[data-act=save]');
   await A.p.waitForSelector('text=Ojo, esto ya está anotado');
   assert.ok(/lo anotó Pau/.test(await A.p.content()));

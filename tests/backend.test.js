@@ -338,7 +338,7 @@ t('recurrentes: alta, edición en el lugar (monto y vencimiento) y validaciones'
 
 t('recurrente con ajuste trimestral: se guarda, se valida y una hoja vieja se completa sola', () => {
   const b = withPeople();
-  const rec = (o) => ({ id: 'alq', descripcion: 'Alquiler', monto_estimado_centavos: 77000000, moneda: 'ARS', dia_mes: 5, categoria: 'alquiler', pagador_id: 'm1', proximo_vencimiento: '2026-12-05', activo: true, ajuste_meses: 3, proximo_ajuste: '2027-02-01', ...(o || {}) });
+  const rec = (o) => ({ id: 'alq', descripcion: 'Alquiler', monto_estimado_centavos: 70000000, moneda: 'ARS', dia_mes: 5, categoria: 'alquiler', pagador_id: 'm1', proximo_vencimiento: '2026-12-05', activo: true, ajuste_meses: 3, proximo_ajuste: '2027-02-01', ...(o || {}) });
   b.call('saveRecurrente', { recurrente: rec() });
   let r = b.call('read').recurrentes[0]; assert.deepStrictEqual([r.ajuste_meses, r.proximo_ajuste], [3, '2027-02-01']);
   b.call('saveRecurrente', { recurrente: { id: 'alq', monto_estimado_centavos: 84700000, proximo_ajuste: '2027-05-01' } });
