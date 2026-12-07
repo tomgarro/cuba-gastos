@@ -60,3 +60,7 @@ Para leer cuando quieras. Cada uno: cómo se activa y cómo se apaga.
 ## v0.28 · El primer olfato
 - **Se activa:** en la compu (versión de escritorio), en Gastos con «Todo» el historial y sin búsqueda ni categoría, bajar hasta el final de la tabla: después del primer movimiento que anotaron, Cuba deja la nota «🐾 Hasta acá llega mi olfato…». Aparece solo si hay 30 movimientos o más a la vista.
 - **Se apaga:** en `tblHtml` (`src/app.html`) dejar `var fin = '';` en lugar de la línea que arma la fila `class="fin"`.
+
+## v0.30 · Cuba ladea la cabeza
+- **Se activa:** en la tablet (o el celu acostado), con Inicio a la vista, girar la pantalla: Cuba ladea la cabeza como cuando escucha algo raro, un segundo y vuelve.
+- **Se apaga:** borrar el bloque `window.addEventListener('orientationchange', …)   // 🥚` al final de `src/app.html` y las reglas `@keyframes tilt` y `.tilt .hero .cuba` del CSS. No aparece con «reducir movimiento».

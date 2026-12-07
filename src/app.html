@@ -242,6 +242,36 @@ kbd{font:600 11px/1 'DM Sans',system-ui,sans-serif;border:1px solid color-mix(in
 @keyframes slidein{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.desk .scrim.side .sheet{animation:none}}
 .desk .sheet .cats{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
+/* En la compu o tablet grande con pantalla táctil: sin carteles de atajos y filas más fáciles de tocar */
+@media (hover:none){kbd,.sbar .ver i{display:none}}
+@media (pointer:coarse){.desk .tbl td{padding:12px 10px}.desk .sbar .sn{padding:12px}}
+/* ---------- Tablet (600–1023 px, Android y PWA): barra de pestañas al costado, ventanas centradas.
+   Ancha (≥840 px, tablet acostada): Inicio en dos columnas, Gastos con filtros al costado y el detalle como panel a la derecha. ---------- */
+body.tab #app{max-width:none;padding:18px 24px calc(32px + env(safe-area-inset-bottom)) calc(112px + env(safe-area-inset-left))}
+.tab .nav{top:0;right:auto;width:calc(88px + env(safe-area-inset-left));border-top:0;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;padding:calc(12px + env(safe-area-inset-top)) 8px 12px calc(8px + env(safe-area-inset-left));z-index:4}
+.tab .nav div{display:flex;flex-direction:column;gap:6px;max-width:none;margin:0}
+.tab .nav button,.tab .nav div.n6 button{padding:10px 2px;font-size:12px;min-height:58px;justify-content:center}
+.tab .fab{right:calc(24px + env(safe-area-inset-right));bottom:calc(24px + env(safe-area-inset-bottom))}
+.tab .toast{bottom:28px}.tab .pend{bottom:28px;left:auto;right:96px;transform:none}
+.tab .scrim{align-items:center;padding:16px}
+.tab .sheet{max-width:560px;max-height:calc(100vh - 32px);border-radius:24px;padding:22px 22px 24px;box-shadow:0 30px 80px -20px rgba(0,0,0,.45)}
+.tab .sheet .cats{flex-wrap:wrap;overflow:visible;margin:0;padding:0}
+@media (max-height:700px){.tab .scrim{align-items:flex-start}}   /* acostada: la ventana arriba, lejos del teclado */
+.tab .item.pick{background:var(--accsoft);border-radius:12px}
+.tab .scrim.side{background:transparent;pointer-events:none;justify-content:flex-end;align-items:stretch;padding:0}
+.tab .scrim.side .sheet{pointer-events:auto;max-width:400px;max-height:none;height:100%;border-radius:0;border-left:1px solid var(--line);box-shadow:-24px 0 48px -32px rgba(0,0,0,.45);animation:slidein .18s ease-out}
+.tab.drawer #app{padding-right:424px}
+.tab.drawer .fab{display:none}.tab.drawer .dk-gastos{grid-template-columns:minmax(0,1fr)}
+.tab .dk-home{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.tab .dk-home .hero{flex-direction:row;align-items:flex-end;text-align:left}
+.tab .dk-home .hero .bubble{border-radius:20px 20px 20px 6px}
+.tab .dk-home .c .card{max-height:calc(100vh - 36px)}
+.tab .dk-gastos{grid-template-columns:270px minmax(0,1fr)}
+.tab .ajx{grid-template-columns:210px minmax(0,1fr)}
+@media (prefers-reduced-motion:reduce){.tab .scrim.side .sheet{animation:none}}
+/* 🥚 */
+@keyframes tilt{0%,100%{transform:rotate(0)}35%{transform:rotate(-14deg)}70%{transform:rotate(-10deg)}}
+.tilt .hero .cuba{animation:tilt 1.3s ease-in-out;transform-origin:50% 80%}
 </style>
 </head>
 <body>
@@ -269,6 +299,11 @@ var FEATURES = { personal: false };
 // Escritorio: desde 1024 px de ancho la app se arma como panel (barra lateral, columnas, tabla). En el celu, igual que siempre.
 var DESK = window.matchMedia ? matchMedia('(min-width: 1024px)') : { matches: false };
 function isDesk() { return !!DESK.matches; }
+// Tablet (y celu acostado): de 600 a 1023 px, barra de pestañas al costado. Ancha (≥840): columnas y detalle al costado, como en la compu.
+var TAB = window.matchMedia ? matchMedia('(min-width: 600px) and (max-width: 1023.98px)') : { matches: false };
+var TABW = window.matchMedia ? matchMedia('(min-width: 840px) and (max-width: 1023.98px)') : { matches: false };
+function isTab() { return !!TAB.matches; }
+function wideUI() { return isDesk() || !!TABW.matches; }   // pantallas con lugar para columnas (compu o tablet acostada)
 var $ = function (s) { return document.querySelector(s); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var rid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); };
@@ -662,7 +697,7 @@ function render() {
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#app').contains(a) && !(a.id === 'perq' && !a.value)) { pendingRender = true; return; }   // la carga rápida de Personal, ya vacía, se puede redibujar
   pendingRender = false;
   var app = $('#app'), dk = isDesk();
-  document.body.classList.toggle('desk', dk);
+  document.body.classList.toggle('desk', dk); document.body.classList.toggle('tab', isTab()); document.body.classList.toggle('tabw', !!TABW.matches);
   if (!S.loaded) { app.innerHTML = '<div class="ob"><div class="cuba" style="align-self:center">' + cuba('sleepy', 150) + '</div><p>Cuba está despertándose…</p></div>'; return; }
   if (S.mode === 'sheets' && !S.group && S.offline) { app.innerHTML = viewSheetsError(); return; }
   if (!S.group) { app.innerHTML = viewOnboarding(); return; }
@@ -670,7 +705,7 @@ function render() {
   var ev = S.evId ? S.eventos.filter(function (x) { return x.id === S.evId; })[0] : null; if (S.evId && !ev) S.evId = null;
   if (S.tab === 'personal' && !FEATURES.personal) S.tab = 'inicio';
   if (S.tab === 'calculadora' && S.mode !== 'sheets') S.tab = 'inicio';
-  var v = ev ? (dk ? '<div style="max-width:820px">' + viewEvento(ev) + '</div>' : viewEvento(ev)) : S.tab === 'gastos' ? viewGastos() : S.tab === 'cierre' ? viewCierre() : S.tab === 'calculadora' ? (dk ? '<div class="dk-narrow">' + viewCalcTab() + '</div>' : viewCalcTab()) : S.tab === 'personal' ? viewPersonal() : S.tab === 'ajustes' ? viewAjustes() : viewInicio();
+  var v = ev ? (wideUI() ? '<div style="max-width:820px">' + viewEvento(ev) + '</div>' : viewEvento(ev)) : S.tab === 'gastos' ? viewGastos() : S.tab === 'cierre' ? viewCierre() : S.tab === 'calculadora' ? (wideUI() ? '<div class="dk-narrow">' + viewCalcTab() + '</div>' : viewCalcTab()) : S.tab === 'personal' ? viewPersonal() : S.tab === 'ajustes' ? viewAjustes() : viewInicio();
   var banner = '';
   if (S.mode === 'local') banner = '<div class="banner">Modo local: tus datos viven solo en este navegador. Abrí la app desde claude.ai con sesión iniciada para compartirla con tu pareja.</div>';
   else if (S.mode === 'sheets' && S.offline) banner = S.authErr ? '<div class="banner">La Sheet no reconoce este celular (¿cambiaron el token?). Pedí el link nuevo desde el menú Cuba de la Sheet.</div>' : '<div class="banner">Sin conexión con la Sheet: veo lo último que guardé y no puedo anotar hasta que vuelva.</div>';
@@ -692,7 +727,7 @@ function sideHtml() {
     tabs.map(function (t, i) { return '<button class="sn' + (S.tab === t[0] && !S.evId ? ' on' : '') + '" data-act="tab" data-v="' + t[0] + '"><span>' + t[1] + '</span>' + t[2] + '<kbd>' + (i + 1) + '</kbd></button>'; }).join('') +
     '<div class="sep"></div><button class="btn acc full" data-act="' + (per ? 'perfoco' : 'new') + '">+ Anotar gasto<kbd>N</kbd></button>' + (per ? '' : '<button class="btn ghost full" data-act="newpay">💸 Agregar pago<kbd>P</kbd></button>') +
     (live && !per ? '<button class="btn ghost full" data-act="ask">💬 Preguntale a Cuba</button>' : '') +
-    '<button class="me" data-act="tab" data-v="ajustes">' + avatar(S.meId) + '<span class="grow">' + esc(mem(S.meId).name) + '</span><span class="mut">⚙️</span></button><div class="ver">v__VERSION__ · atajos: N, P, /, 1–' + tabs.length + '</div></aside>';
+    '<button class="me" data-act="tab" data-v="ajustes">' + avatar(S.meId) + '<span class="grow">' + esc(mem(S.meId).name) + '</span><span class="mut">⚙️</span></button><div class="ver">v__VERSION__<i style="font-style:normal"> · atajos: N, P, /, 1–' + tabs.length + '</i></div></aside>';
 }
 function deskHead() {
   var t = { inicio: '¡Hola, ' + esc(firstName(S.meId)) + '!', gastos: 'Gastos', cierre: 'Cierre del mes', calculadora: 'Calculadora', personal: 'Personal', ajustes: 'Ajustes' }[S.tab] || '';
@@ -740,6 +775,8 @@ function viewInicio() {
   if (S.mode === 'sheets') resumenFalta().forEach(function (r) { h += '<div class="card"><h3>Falta un resumen</h3><div class="stat"><span>Ya debería estar el de la ' + esc(r.tarjeta) + ' (cerró el ' + dLarga(r.proximo_cierre) + ')</span><button class="btn sm acc" data-act="rsir">Subirlo</button></div></div>'; });
   PagoUsd.vigentes().forEach(function (p) { h += pagoUsdHtml(p, true); });
   var pp = viewPorPagar(), aj = viewAjuste(), av = viewAvisos(), debe = '', mes = '', movs = '';
+  var acts = '<div class="actions"><button class="btn acc" data-act="new">+ Anotar gasto</button><button class="btn ghost" data-act="newpay">💸 Agregar pago</button></div>' +
+    (live.length ? '<button class="btn ghost full" style="margin:-4px 0 12px" data-act="ask">💬 Preguntale a Cuba</button>' : '');
   if (tr.length) {
     debe += '<div class="card"><h3>Quién le debe a quién</h3>' + tr.map(function (t) { return '<div class="transfer">' + avatar(t.from) + '<div class="grow"><b>' + esc(firstName(t.from)) + '</b> <span class="mut">→</span> <b>' + esc(firstName(t.to)) + '</b></div><div class="amt">' + C.fmt(t.cents, t.cur) + '</div></div>'; }).join('') + '</div>';
   }
@@ -752,9 +789,9 @@ function viewInicio() {
   var quin = sorted.filter(function (e) { return e.date >= qStart; }), isQ = quin.length >= 5;
   var lista = isQ ? quin : sorted, lim = S.homeN || (isQ ? 30 : 15), last = lista.slice(0, lim);
   if (last.length) movs += '<div class="card"><h3>' + (isQ ? 'Esta quincena · ' + quin.length + ' movimientos' : 'Últimos movimientos') + '</h3>' + last.map(entryRow).join('') + (lista.length > lim ? '<button class="btn ghost sm full" style="margin-top:8px" data-act="homemore">Ver ' + Math.min(20, lista.length - lim) + ' más</button>' : '') + '<button class="btn ghost sm full" style="margin-top:8px" data-act="tab" data-v="gastos">Ver todos</button></div>';
+  if (!dk && wideUI()) return '<div class="dk-home"><div class="a">' + hero + acts + h + aj + debe + '</div><div class="b">' + pp + av + mes + '</div><div class="c">' + (movs || '<div class="card"><h3>Movimientos</h3><div class="empty">Todavía no hay movimientos.</div></div>') + '</div></div>';   // tablet acostada: los botones van con Cuba
   if (dk) return '<div class="dk-home"><div class="a">' + hero + h + aj + debe + '</div><div class="b">' + mes + pp + av + '</div><div class="c">' + (movs || '<div class="card"><h3>Movimientos</h3><div class="empty">Todavía no hay movimientos.</div></div>') + '</div></div>';
-  return hero + '<div class="actions"><button class="btn acc" data-act="new">+ Anotar gasto</button><button class="btn ghost" data-act="newpay">💸 Agregar pago</button></div>' +
-    (live.length ? '<button class="btn ghost full" style="margin:-4px 0 12px" data-act="ask">💬 Preguntale a Cuba</button>' : '') + h + pp + aj + av + debe + mes + movs;
+  return hero + acts + h + pp + aj + av + debe + mes + movs;
 }
 function filteredRows() {
   var q = S.q.trim().toLowerCase();
@@ -803,8 +840,8 @@ function periodLabel() {
 }
 function periodHtml() {
   var ms = monthsAvailable(), sel = {}; S.months.forEach(function (m) { sel[m] = 1; });
-  var h = isDesk() ? '' : '<button class="btn ghost full" data-act="perOpen" style="justify-content:space-between;display:flex;margin-bottom:8px"><span>📅 ' + esc(periodLabel()) + '</span><span>' + (S.perOpen ? '▴' : '▾') + '</span></button>';
-  if (!S.perOpen && !isDesk()) return h;
+  var h = wideUI() ? '' : '<button class="btn ghost full" data-act="perOpen" style="justify-content:space-between;display:flex;margin-bottom:8px"><span>📅 ' + esc(periodLabel()) + '</span><span>' + (S.perOpen ? '▴' : '▾') + '</span></button>';
+  if (!S.perOpen && !wideUI()) return h;
   h += '<div class="chips" style="margin-bottom:8px">' + [['mes', 'Este mes'], ['3m', 'Últimos 3 meses'], ['anio', 'Este año'], ['todo', 'Todo']].map(function (x) { return '<button class="chip" data-act="perPreset" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
   var years = {}; ms.forEach(function (m) { (years[m.slice(0, 4)] = years[m.slice(0, 4)] || []).push(m); });
   Object.keys(years).sort().reverse().forEach(function (y) {
@@ -815,7 +852,7 @@ function periodHtml() {
   return h + '<div class="mut" style="font-size:13px;margin:8px 0">Tocá varios meses para verlos juntos.</div>';
 }
 function viewGastos() {
-  if (isDesk()) return '<div class="dk-gastos"><div class="card fpan"><input data-in="search" placeholder="Buscar…" value="' + esc(S.q) + '"><label class="f">Categoría</label><select data-in="catf"><option value="">Todas las categorías</option>' + C.CATS.map(function (c) { return '<option value="' + c.k + '"' + (S.cat === c.k ? ' selected' : '') + '>' + c.e + ' ' + esc(c.n) + '</option>'; }).join('') + '</select>' +
+  if (wideUI()) return '<div class="dk-gastos"><div class="card fpan"><input data-in="search" placeholder="Buscar…" value="' + esc(S.q) + '"><label class="f">Categoría</label><select data-in="catf"><option value="">Todas las categorías</option>' + C.CATS.map(function (c) { return '<option value="' + c.k + '"' + (S.cat === c.k ? ' selected' : '') + '>' + c.e + ' ' + esc(c.n) + '</option>'; }).join('') + '</select>' +
     '<label class="f">Períodos</label>' + periodHtml() + '<div id="fsum">' + gastosSumHtml() + '</div></div><div class="card" style="padding-bottom:6px;margin:0"><div id="list">' + listHtml() + '</div></div></div>';
   return '<div class="card">' + periodHtml() + '<div style="margin-bottom:10px"><select data-in="catf"><option value="">Todas las categorías</option>' + C.CATS.map(function (c) { return '<option value="' + c.k + '"' + (S.cat === c.k ? ' selected' : '') + '>' + c.e + ' ' + esc(c.n) + '</option>'; }).join('') + '</select></div>' +
     '<input data-in="search" placeholder="Buscar…" value="' + esc(S.q) + '" style="margin-bottom:6px"><div id="list">' + listHtml() + '</div></div>';
@@ -848,11 +885,11 @@ function viewCierre() {
       return '<div class="stat"><span>' + esc(firstName(c.from)) + ' → ' + esc(firstName(c.to)) + ' <span class="mut">· ' + esc(c.date || '') + '</span></span><b>' + C.fmt(c.cents, c.cur) + '</b></div>';
     }).join('') + '</div>';
   }
-  if (isDesk()) return '<div class="dk-cols"><div>' + sal + h + '</div><div>' + res + mm + '</div></div>';
+  if (wideUI()) return '<div class="dk-cols"><div>' + sal + h + '</div><div>' + res + mm + '</div></div>';
   return mm + sal + res + h;
 }
 function foldCards(h) {
-  var dk = isDesk(), ts = [], re = /<div class="card">((?:<span class="mc">(?:(?!<h3>).)*)?)<h3>([^<]*)<\/h3>/g, mt;
+  var dk = wideUI(), ts = [], re = /<div class="card">((?:<span class="mc">(?:(?!<h3>).)*)?)<h3>([^<]*)<\/h3>/g, mt;
   while ((mt = re.exec(h))) ts.push(mt[2]);
   var sel = ts.indexOf(S.ajSel) >= 0 ? S.ajSel : ts[0];
   var out = h.replace(/<div class="card">((?:<span class="mc">(?:(?!<h3>).)*)?)<h3>([^<]*)<\/h3>/g, function (m, ic, t) {
@@ -1583,7 +1620,7 @@ function detail(id) {
   if (S.confirmDel === id) h += '<div class="row"><button class="btn ghost grow" data-act="nodel">No</button><button class="btn grow" style="background:var(--neg);color:#fff" data-act="del" data-id="' + esc(id) + '">Sí, eliminar</button></div>';
   else h += '<div class="row"><button class="btn ghost grow" data-act="edit" data-id="' + esc(id) + '"' + (S.readOnly ? ' disabled' : '') + '>Editar</button><button class="btn ghost grow" data-act="askdel" data-id="' + esc(id) + '"' + (S.readOnly ? ' disabled' : '') + '>Eliminar</button></div>';
   openSheet(h);
-  if (isDesk()) {   // en escritorio, panel a la derecha: la tabla queda a la vista y se puede pasar de un movimiento a otro
+  if (wideUI()) {   // en escritorio o tablet acostada, panel a la derecha: la tabla queda a la vista y se puede pasar de un movimiento a otro
     $('#scrim').classList.add('side'); document.body.classList.add('drawer'); S.selId = id;
     document.querySelectorAll('[data-act=detail]').forEach(function (r) { r.classList.toggle('pick', r.dataset.id === id); });
   }
@@ -2568,7 +2605,7 @@ document.addEventListener('keydown', function (ev) {
   if (ev.key === 'Escape') closeSheet();
   // Atajos de escritorio (no mientras escribís ni con una ventana abierta)
   var tg = ev.target, typing = tg && (/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable);
-  if (isDesk() && !typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey && S.group && S.meId && !$('#scrim').classList.contains('show')) {
+  if ((isDesk() || isTab()) && !typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey && S.group && S.meId && !$('#scrim').classList.contains('show')) {
     var tabs = tabList(), n = +ev.key, key = ev.key.toLowerCase();
     if (n >= 1 && n <= tabs.length) { ev.preventDefault(); A.tab({ dataset: { v: tabs[n - 1][0] } }); }
     else if (key === 'n') { ev.preventDefault(); S.tab === 'personal' ? A.perfoco() : A.new(); }
@@ -2582,6 +2619,15 @@ document.addEventListener('keydown', function (ev) {
 });
 
 try { DESK.addEventListener('change', function () { closeSheet(); render(); }); } catch (e) {}
+// Tablet: al girarla no se cierra lo que estabas cargando; solo el detalle al costado pasa a ventana si ya no entra.
+function relayout() { var sc = $('#scrim'); if (sc.classList.contains('side') && !wideUI()) { sc.classList.remove('side'); deselect(); } render(); }
+try { TAB.addEventListener('change', function () { if (!isDesk()) relayout(); }); TABW.addEventListener('change', function () { if (!isDesk()) relayout(); }); } catch (e) {}
+// App instalada: en el celu queda vertical como siempre; en la tablet gira libre (el manifiesto ya no la traba).
+try { if (matchMedia('(display-mode: standalone)').matches && Math.min(screen.width, screen.height) < 600 && screen.orientation && screen.orientation.lock) screen.orientation.lock('portrait').catch(function () {}); } catch (e) {}
+try { window.addEventListener('orientationchange', function () {   // 🥚
+  var a = $('#app'); if (!isTab() || S.tab !== 'inicio' || !$('#app .hero') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  setTimeout(function () { a.classList.remove('tilt'); void a.offsetWidth; a.classList.add('tilt'); setTimeout(function () { a.classList.remove('tilt'); }, 1400); }, 350);
+}); } catch (e) {}
 try { if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname.indexOf('claude') < 0) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
 setTimeout(function () { Push.sync(); }, 5000);   // renueva la suscripción de notificaciones una vez por día
 render();

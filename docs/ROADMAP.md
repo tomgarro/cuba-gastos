@@ -132,3 +132,11 @@ Orden por dependencia. Marcar a medida que se completa.
 - **«Anotar» se fija antes.** Si ya está cargado, saca el aviso y no anota nada; si encuentra algo parecido (ej. «Pago Edenor»), pregunta «¿Ya está pago?».
 - **Freno a duplicados.** Un servicio del mismo mes que ya está (ej. un segundo «ALQUILER | DICIEMBRE») muestra quién y cuándo lo anotó y pide «Anotar igual». El súper repetido en el mes no se frena.
 - `Code.gs`: republicarlo para que el aviso diario no avise lo ya pagado.
+
+## v0.30.0
+- **Versión para tablet (Android y PWA).** De 600 a 1023 px de ancho (tablet parada o acostada, y celu acostado) las pestañas pasan a una barra al costado y las ventanas (nuevo gasto, pagos, detalle) salen centradas en vez de pegadas abajo; acostada, arriba, lejos del teclado.
+- **Tablet acostada (≥840 px):** Inicio en dos columnas (Cuba, botones y saldos · movimientos fijos al costado), Gastos con los filtros a la izquierda y el detalle de cada movimiento como panel a la derecha, Cierre en dos columnas y Ajustes por secciones. La tabla sigue siendo solo de la compu.
+- **Girar no pierde nada:** el gasto a medio cargar queda abierto; el detalle al costado pasa a ventana si ya no entra.
+- La app instalada ya no se traba en vertical en la tablet (`orientation: any` en el manifiesto); en el celu sigue vertical porque la traba el código. En tablets con teclado (Asus Transformer) andan los atajos N, P, / y 1–4.
+- Compu o tablet grande con pantalla táctil: sin carteles de atajos y filas más fáciles de tocar.
+- `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
