@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<script>try{if(window.MothershipApps&&MothershipApps.dark&&MothershipApps.dark())document.documentElement.classList.add('oscuro')}catch(e){}</script>
 <title>Cuba · gastos de a dos</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#c47a35">
@@ -18,6 +19,8 @@
 <style>
 :root{--bg:#f7f1e8;--card:#fffaf2;--ink:#1b1a1f;--mut:#7b7468;--line:#e7dccb;--acc:#c47a35;--accsoft:#f3e2cc;--pos:#2f7d5b;--neg:#b3402f;--shadow:0 1px 0 rgba(0,0,0,.04),0 8px 24px -12px rgba(60,40,10,.25)}
 @media (prefers-color-scheme:dark){:root{--bg:#141316;--card:#1e1c21;--ink:#f3ede4;--mut:#9a9387;--line:#2c2930;--acc:#e09a52;--accsoft:#3a2d1f;--pos:#59c496;--neg:#ef7b69;--shadow:0 8px 24px -12px rgba(0,0,0,.6)}}
+/* Oscuro forzado: la app de la tablet (Mothership Apps) avisa que se prefiere oscuro aunque Android 5 no lo diga */
+:root.oscuro{color-scheme:dark;--bg:#141316;--card:#1e1c21;--ink:#f3ede4;--mut:#9a9387;--line:#2c2930;--acc:#e09a52;--accsoft:#3a2d1f;--pos:#59c496;--neg:#ef7b69;--shadow:0 8px 24px -12px rgba(0,0,0,.6)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:'DM Sans',system-ui,-apple-system,Segoe UI,sans-serif;font-size:16px;line-height:1.4}
 h1,h2,h3{font-family:'Bricolage Grotesque','DM Sans',system-ui,sans-serif;margin:0;letter-spacing:-.01em}

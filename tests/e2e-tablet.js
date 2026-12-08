@@ -16,8 +16,9 @@ const SHOTS = process.env.SHOTS;
     put({ id: 'x' + i, type: 'expense', desc: 'Gasto de prueba ' + i, cents: c, cur: 'ARS', date, paidBy: who, sp: [['m1', c / 2], ['m2', c / 2]], cat: cats[i % cats.length], by: who, at: '2026-01-01' });
   }
   put({ id: 'pay1', type: 'payment', desc: 'Pago', cents: 200000, cur: 'ARS', date: today, paidBy: 'm2', sp: [['m1', 200000]], cat: 'pago', by: 'm2', at: '2026-01-01', src: 'manual' });
-  const open = async (w, h) => {
-    const p = await (await b.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })).newPage();
+  const open = async (w, h, oscuro) => {
+    const p = await (await b.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, colorScheme: 'light' })).newPage();
+    if (oscuro !== undefined) await p.addInitScript(o => { window.MothershipApps = { dark: () => o }; }, oscuro);
     p.errs = []; p.on('pageerror', e => p.errs.push(e.message));
     await p.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
     await p.addInitScript(([l]) => {
@@ -110,6 +111,15 @@ const SHOTS = process.env.SHOTS;
     const tactil = await d.evaluate(() => matchMedia('(hover: none)').matches);
     if (tactil) assert.ok(!(await d.locator('.sbar kbd').first().isVisible()), 'pantalla táctil: sin carteles de atajos');
     await shot(d, '11-1280-tactil');
+    // ---- app de la tablet (Mothership Apps): oscuro aunque Android 5 diga claro ----
+    const bg = q => q.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert.strictEqual(await bg(p), 'rgb(247, 241, 232)', 'sin la app de la tablet: claro, como el sistema');
+    const mo = await open(962, 601, true);
+    assert.ok(await mo.evaluate(() => document.documentElement.classList.contains('oscuro')) && (await bg(mo)) === 'rgb(20, 19, 22)', 'Mothership Apps pide oscuro: fondo oscuro');
+    assert.ok(/tabw/.test(await cls(mo)), 'y sigue la versión acostada');
+    await shot(mo, '12-mothership-oscuro');
+    const mc = await open(962, 601, false);
+    assert.strictEqual(await bg(mc), 'rgb(247, 241, 232)', 'Mothership Apps pide claro: claro');
     // ---- celu: igual que siempre ----
     const cel = await open(390, 844);
     assert.ok(!/tab|desk/.test(await cls(cel)), 'celu: ni tablet ni compu');
@@ -121,8 +131,8 @@ const SHOTS = process.env.SHOTS;
     // manifiesto: la app instalada puede girar (en el celu la traba el código)
     const man = JSON.parse(require('fs').readFileSync(require('path').resolve(__dirname, '..', 'manifest.webmanifest'), 'utf8'));
     assert.notStrictEqual(man.orientation, 'portrait', 'el manifiesto no traba la tablet en vertical');
-    assert.deepStrictEqual([].concat(p.errs, t.errs, d.errs, cel.errs), [], 'sin errores de JS');
-    console.log('E2E TABLET OK (barra al costado, ventanas centradas, dos columnas y panel acostada, girar sin perder lo escrito; celu y compu intactos)');
+    assert.deepStrictEqual([].concat(p.errs, t.errs, d.errs, cel.errs, mo.errs, mc.errs), [], 'sin errores de JS');
+    console.log('E2E TABLET OK (barra al costado, ventanas centradas, dos columnas y panel acostada, girar sin perder lo escrito; celu y compu intactos, oscuro en la app de la tablet)');
   } catch (e) { console.error('E2E TABLET FAIL:', e); process.exitCode = 1; }
   await b.close();
 })();

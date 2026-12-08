@@ -140,3 +140,7 @@ Orden por dependencia. Marcar a medida que se completa.
 - La app instalada ya no se traba en vertical en la tablet (`orientation: any` en el manifiesto); en el celu sigue vertical porque la traba el código. En tablets con teclado (Asus Transformer) andan los atajos N, P, / y 1–4.
 - Compu o tablet grande con pantalla táctil: sin carteles de atajos y filas más fáciles de tocar.
 - `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
+
+## v0.30.1
+- **Tablet con Mothership Apps:** si la app de la tablet avisa que se prefiere oscuro (`MothershipApps.dark()`), Cuba usa el tema oscuro aunque Android 5 no lo informe. En el celu, la compu y Firefox sigue mandando el tema del sistema.
+- `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
