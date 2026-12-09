@@ -1141,7 +1141,7 @@ function actionMpReportes_(req) {
     if (r.code === 200 && r.texto) { out.push({ nombre: String(x.f.file_name), creado: String(x.f.date_created || '').slice(0, 19), csv: r.texto }); bytes += r.texto.length; }
     else fallidos++;
   });
-  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.30.1', hasta: hoy };
+  var res = { ok: true, reportes: out, listados: L.listas.length, recientes: fs.length, fallidos: fallidos, codigos: L.codigos.join(' '), v: '0.30.2', hasta: hoy };
   if (pedido.estado === 'pedido' || pedido.estado === 'en_curso') res.pedido = true;
   if (pedido.estado === 'error') { res.pedido_error = (pedido.codigo || '?') + (pedido.texto ? ' ' + pedido.texto : ''); }
   return res;

@@ -144,3 +144,7 @@ Orden por dependencia. Marcar a medida que se completa.
 ## v0.30.1
 - **Tablet con Mothership Apps:** si la app de la tablet avisa que se prefiere oscuro (`MothershipApps.dark()`), Cuba usa el tema oscuro aunque Android 5 no lo informe. En el celu, la compu y Firefox sigue mandando el tema del sistema.
 - `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.
+
+## v0.30.2
+- **Tablet con Mothership Apps:** Cuba no instala su service worker adentro de la app de la tablet. En Android 5 sus pedidos no pasan por la app, así que se quedaba con una versión vieja guardada (sin oscuro ni versión acostada) y sin los emojis nuevos. En el celu, la compu y Firefox sigue igual.
+- `Code.gs`: solo cambia el número de versión que informa; republicarlo es opcional.

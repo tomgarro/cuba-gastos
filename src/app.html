@@ -2631,7 +2631,8 @@ try { window.addEventListener('orientationchange', function () {   // 🥚
   var a = $('#app'); if (!isTab() || S.tab !== 'inicio' || !$('#app .hero') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   setTimeout(function () { a.classList.remove('tilt'); void a.offsetWidth; a.classList.add('tilt'); setTimeout(function () { a.classList.remove('tilt'); }, 1400); }, 350);
 }); } catch (e) {}
-try { if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname.indexOf('claude') < 0) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
+// En la app de la tablet (Mothership Apps, Android 5) sin service worker: ahí sus pedidos esquivan a la app y se queda con una versión vieja y sin emojis.
+try { if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname.indexOf('claude') < 0 && !window.MothershipApps) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
 setTimeout(function () { Push.sync(); }, 5000);   // renueva la suscripción de notificaciones una vez por día
 render();
 Store.init().then(render).then(function () { Share.pending(); }).catch(function (e) { console.error(e); S.mode = 'local'; Store.loadLocal(); render(); });

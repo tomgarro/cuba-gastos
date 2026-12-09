@@ -40,7 +40,14 @@ const srv = http.createServer((req, res) => {
   await p.goto(base + '?share=1'); await p.waitForSelector('text=Soy Cuba');
   await p.waitForFunction(async () => (await (await caches.open('cuba-share')).keys()).length === 0, null, { timeout: 5000 });
   assert.ok(!/share=1/.test(p.url()), 'se limpia la dirección');
+  // App de la tablet (Mothership Apps, Android 5): sin service worker, porque ahí sus pedidos esquivan a la app
+  const mctx = await b.newContext(); const mp = await mctx.newPage();
+  await mp.addInitScript(() => { window.MothershipApps = { dark: () => true }; });
+  await mp.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
+  await mp.goto(base); await mp.waitForSelector('text=Soy Cuba'); await mp.waitForTimeout(1000);
+  assert.strictEqual(await mp.evaluate(() => navigator.serviceWorker.getRegistrations().then(r => r.length)), 0, 'en Mothership Apps no se instala el service worker');
+  await mctx.close();
   assert.deepStrictEqual(bad, [], 'respuestas con error: ' + bad.join(', '));
-  console.log('PWA OK (manifiesto, íconos, service worker, sin conexión)');
+  console.log('PWA OK (manifiesto, íconos, service worker, sin conexión; sin service worker en Mothership Apps)');
   await b.close(); srv.close();
 })().catch(e => { console.error('PWA FAIL:', e.message); process.exit(1); });
