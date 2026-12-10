@@ -19,6 +19,12 @@ App de gastos compartidos de una pareja (PWA). Respondé en español rioplatense
 - Importación de Splitwise: pantalla de mapeo de nombres, importación por lote con «Deshacer» y cambio de moneda del lote.
 - Categorías en capas: memoria de comercios, luego Gemini para lo desconocido, y cola de dudosos con confianza. Cada corrección se vuelve regla.
 
+## Kit de Tom (estándares de todas las apps)
+
+Cuba sigue los estándares de `tomgarro/mothership` → `kit/STANDARDS.md`. `src/tom-update.js` y `src/tom-push-client.js` son copias del kit: se actualizan desde ahí, no se editan acá.
+- **Publicar = subir `version` en `package.json`** y correr `python3 build.py`: la página y `app.json` quedan con la misma versión y los equipos se actualizan solos (nunca con una hoja abierta).
+- Una línea en `CHANGELOG.md` por versión.
+
 ## Calidad
 
 - Antes de publicar: `python3 build.py && npm test && npm run test:e2e`.

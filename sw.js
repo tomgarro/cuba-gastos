@@ -30,9 +30,11 @@ self.addEventListener('fetch', (e) => {
   }
   if (req.method !== 'GET') return;
   if (url.origin !== location.origin) return;
+  if (url.pathname.endsWith('/app.json')) return;   // la versión siempre se consulta a la red
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      // no-cache: revalida con el servidor (GitHub Pages guarda 10 min), así cada apertura trae la última versión
+      fetch(new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }))
         .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('index.html', copy)).catch(() => {}); return res; })
         .catch(() => caches.match('index.html'))
     );

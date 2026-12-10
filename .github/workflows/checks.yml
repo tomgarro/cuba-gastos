@@ -1,0 +1,15 @@
+# Cada push: build al día, pruebas de lógica y de pantalla (celu, compu, tablet, PWA, actualización silenciosa).
+name: checks
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: index.html y app.json generados con build.py
+        run: python3 build.py && git diff --exit-code index.html app.json
+      - run: npm test
+      - run: npm run test:e2e

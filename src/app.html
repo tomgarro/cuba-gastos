@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="app-version" content="__VERSION__">
 <script>try{if(window.MothershipApps&&MothershipApps.dark&&MothershipApps.dark())document.documentElement.classList.add('oscuro')}catch(e){}</script>
 <title>Cuba · gastos de a dos</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -2634,9 +2635,16 @@ try { window.addEventListener('orientationchange', function () {   // 🥚
 // En la app de la tablet (Mothership Apps, Android 5) sin service worker: ahí sus pedidos esquivan a la app y se queda con una versión vieja y sin emojis.
 try { if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname.indexOf('claude') < 0 && !window.MothershipApps) navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}
 setTimeout(function () { Push.sync(); }, 5000);   // renueva la suscripción de notificaciones una vez por día
+// Actualización silenciosa (kit de Tom): nunca con una hoja abierta o un formulario a medio cargar; lo pendiente ya queda en la cola guardada.
+window.cubaPuedeRecargar = function () { return !S.form && !S.rf && !S.ef && !$('#sheet').innerHTML; };
 render();
 Store.init().then(render).then(function () { Share.pending(); }).catch(function (e) { console.error(e); S.mode = 'local'; Store.loadLocal(); render(); });
 })();
 </script>
+<script>window.TOM_UPDATE = { sw: false,   /* el service worker lo registra la app (no en Mothership Apps) */
+  canReload: function () { try { return !window.cubaPuedeRecargar || window.cubaPuedeRecargar(); } catch (e) { return false; } } };
+window.TOM_PUSH = { worker: 'https://tom-push.tomas-garro-95.workers.dev', app: 'cuba' };   /* por ahora solo aviso de errores */</script>
+<script>/*TOMUPDATE*/</script>
+<script>/*TOMPUSH*/</script>
 </body>
 </html>

@@ -1,0 +1,22 @@
+{
+  "id": "cuba",
+  "name": "Cuba",
+  "version": "0.31.0",
+  "url": "https://tomgarro.github.io/cuba-gastos/",
+  "icon": "icons/icon-512.png",
+  "accent": "#c47a35",
+  "language": "es-AR",
+  "push": {
+    "topics": [
+      "tom",
+      "odi"
+    ]
+  },
+  "devices": [
+    "phone",
+    "iphone",
+    "pc",
+    "tablet"
+  ],
+  "repo": "tomgarro/cuba-gastos"
+}
