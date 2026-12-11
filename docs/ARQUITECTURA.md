@@ -7,7 +7,7 @@ Celular (PWA en GitHub Pages)
 Google Apps Script  ──►  Google Sheet (única base de datos)
    │   │                    pestañas: ver ESQUEMA_SHEET.md
    │   ├──► Gemini Flash-Lite   (clave en Script Properties)
-   │   ├──► Worker de Cloudflare ──► servidor de push de Google/Apple ──► notificación en el celu
+   │   ├──► tom-push (Worker compartido de Cloudflare) ──► servidor de push de Google/Apple ──► notificación en el celu
    │   └──► MailApp             (avisos de respaldo y resumen mensual)
    └──► Drive                   (PDF de cierres, comprobantes)
 ```
@@ -48,8 +48,28 @@ Privacidad: la plataforma gratuita de Gemini puede usar los datos para mejorar s
 ## Notificaciones
 
 - **Web Push de la PWA (desde v0.27):** canal principal. Reemplaza a ntfy (v0.6–v0.26). En Android funciona desde Chrome. En iPhone solo con la app agregada a la pantalla de inicio, iOS 16.4 o superior, y con el permiso pedido tras un toque.
-- **Por qué un Worker de Cloudflare:** cada aviso se firma (VAPID, ES256) y se cifra (RFC 8291) antes de entregarlo al servidor de push. Apps Script no tiene esa criptografía; un Worker sí (WebCrypto), gratis y sin dependencias. El código está en `push-worker/` y su guía en `push-worker/README.md`. Se descartó Firebase: suma una librería a la app y más configuración.
-- **Dónde vive cada cosa:** la clave privada VAPID y el `PUSH_TOKEN` son secretos del Worker. Apps Script guarda en Propiedades la URL del Worker, el token y las suscripciones de cada celular (`CUBA_PUSH_*`). Nada de esto va a la Sheet ni al repo.
+- **Por qué un Worker de Cloudflare:** cada aviso se firma (VAPID, ES256) y se cifra (RFC 8291) antes de entregarlo al servidor de push. Apps Script no tiene esa criptografía; un Worker sí (WebCrypto), gratis y sin dependencias. Se descartó Firebase: suma una librería a la app y más configuración.
+- **Qué Worker (desde el 2026-12-10):** tom-push, el Worker compartido de todas las apps de Tom (`mothership/kit/push/`). Reemplazó a cuba-push sin tocar el código: Apps Script le sigue mandando `{subs:[…]}` con el token de Cuba, y tom-push responde igual. Se conecta desde la Sheet con «Conectar notificaciones (Cloudflare)». Al cambiar la clave pública, Apps Script borra las suscripciones viejas y cada celular reactiva una vez. El mapa de todas las apps y Workers está en `mothership/kit/ARCHITECTURE.md`.
+- **Dónde vive cada cosa:** la clave privada VAPID y los tokens son secretos de tom-push. Apps Script guarda en Propiedades la URL del Worker, el token de Cuba y las suscripciones de cada celular (`CUBA_PUSH_*`). Nada de esto va a la Sheet ni al repo.
+
+```mermaid
+sequenceDiagram
+  participant C as Cuba (celu)
+  participant A as Apps Script
+  participant T as tom-push
+  participant P as Google / Apple
+  participant O as Celu de la otra persona
+  C->>A: pushConfig
+  A-->>C: clave pública
+  C->>A: pushSuscribir (persona + suscripción)
+  Note over A: guarda hasta 4 celulares por persona en Propiedades
+  C->>A: carga un gasto
+  A->>T: /send {subs de la otra persona, título, texto} + token de Cuba
+  T->>P: un aviso cifrado por celular
+  P->>O: «Tomi anotó Super»
+  T-->>A: resultado por celular
+  Note over A: borra los que respondieron 404/410
+```
 - **Respaldo:** si a una persona no le llega el push, los avisos de resúmenes y de dólares salen por mail.
 
 ## Mercado Pago (futuro)
